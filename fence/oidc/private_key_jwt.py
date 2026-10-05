@@ -51,12 +51,11 @@ class FencePrivateKeyJWT(JWTBearerClientAssertion):
         key_set = JsonWebKey.import_key_set(jwks)
         kid = headers.get("kid")
         if kid:
-            try:
-                key = key_set.find_by_kid(kid)
-            except (ValueError, KeyError):
+            key = key_set.find_by_kid(kid)
+            if not key:
                 raise InvalidClientError(f"No key with kid={kid!r} in client JWKS")
             return key
-        # No kid: return the first key in the set
-        if not key_set.keys:
+        keys = list(key_set)
+        if not keys:
             raise InvalidClientError("Client JWKS contains no keys")
-        return key_set.keys[0]
+        return keys[0]
