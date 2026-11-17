@@ -71,6 +71,13 @@ fence-create --arborist http://arborist-service client-create \
   --policies my-exchange-client-policy
 ```
 
+To let an existing client use the grant as well as its current grant types:
+
+```bash
+fence-create client-modify --client my-exchange-client \
+  --grant-types urn:ietf:params:oauth:grant-type:token-exchange --append
+```
+
 The client must be confidential. `client_secret_basic` and `client_secret_post`
 are accepted; a public client cannot use this grant.
 

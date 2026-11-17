@@ -30,6 +30,7 @@ from fence.models import (
     GoogleServiceAccountKey,
     StorageAccess,
     GA4GHVisaV1,
+    GrantType,
 )
 from fence.scripting.fence_create import (
     delete_users,
@@ -1784,6 +1785,133 @@ def test_modify_client_action_modify_append_url(db_session):
     assert client.name == "test321"
     assert client.description == "test client"
     assert client.redirect_uris == ["abcd", "test1", "test2", "test3"]
+
+
+def _add_client(db_session, client_id, name, **kwargs):
+    client = Client(
+        client_id=client_id,
+        client_secret=f"secret-{client_id}",  # pragma: allowlist secret
+        name=name,
+        user=User(username=f"user-{client_id}"),
+        redirect_uris=["localhost"],
+        **kwargs,
+    )
+    db_session.add(client)
+    db_session.commit()
+    return client
+
+
+def test_modify_client_action_append_grant_types(db_session):
+    """
+    --append adds token exchange to an existing client's grant types, for every
+    row with that name (as left by `client-rotate`), without duplicates.
+    """
+    client = _add_client(db_session, "testid", "test123")
+    rotated = _add_client(db_session, "testid-rotated", "test123")
+
+    modify_client_action(
+        db_session,
+        "test123",
+        grant_types=[GrantType.token_exchange.value, GrantType.refresh.value],
+        append=True,
+    )
+
+    expected = [
+        GrantType.code.value,
+        GrantType.refresh.value,
+        GrantType.token_exchange.value,
+    ]
+    for c in (client, rotated):
+        assert c.grant_types == expected
+        assert c.check_grant_type(GrantType.token_exchange.value)
+
+
+def test_modify_client_action_replace_grant_types(db_session):
+    """
+    Without --append, the given grant types replace the client's grant types.
+    """
+    client = _add_client(db_session, "testid", "test123")
+
+    modify_client_action(
+        db_session,
+        "test123",
+        grant_types=[GrantType.token_exchange.value],
+    )
+
+    assert client.grant_types == [GrantType.token_exchange.value]
+    assert not client.check_grant_type(GrantType.code.value)
+
+
+@pytest.mark.parametrize(
+    "client_kwargs, grant_type, error",
+    [
+        ({}, "not-a-grant-type", "not in supported types"),
+        (
+            {"is_confidential": False},
+            GrantType.token_exchange.value,
+            "requires a confidential client",
+        ),
+    ],
+)
+def test_modify_client_action_rejects_grant_types(
+    db_session, client_kwargs, grant_type, error
+):
+    """
+    A grant type that is unsupported, or that the client cannot use, is
+    rejected. The error is raised before anything is committed.
+    """
+    _add_client(db_session, "testid", "test123", **client_kwargs)
+
+    with pytest.raises(ValueError, match=error):
+        modify_client_action(
+            db_session, "test123", grant_types=[grant_type], append=True
+        )
+
+
+def test_modify_client_action_authorization_code_requires_redirect_urls(
+    db_session,
+):
+    """
+    Adding authorization_code applies the same rule as creating a client.
+    """
+    client = Client(
+        client_id="testid",
+        client_secret="secret",  # pragma: allowlist secret
+        name="test123",
+        user=User(username="client_user"),
+        grant_types=[GrantType.client_credentials.value],
+    )
+    db_session.add(client)
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="Redirect URL"):
+        modify_client_action(
+            db_session,
+            "test123",
+            grant_types=[GrantType.code.value],
+            append=True,
+        )
+
+
+def test_modify_client_action_existing_grant_types_not_rechecked(db_session):
+    """
+    An older client that no longer meets the authorization_code rules (here,
+    it has no redirect URLs) can still have token exchange added.
+    """
+    client = _add_client(db_session, "testid", "test123")
+    metadata = client.client_metadata
+    metadata["redirect_uris"] = []
+    client.set_client_metadata(metadata)
+    db_session.commit()
+
+    modify_client_action(
+        db_session,
+        "test123",
+        grant_types=[GrantType.token_exchange.value],
+        append=True,
+    )
+
+    assert client.check_grant_type(GrantType.token_exchange.value)
 
 
 @pytest.mark.parametrize("expires_in", [None, 0, 1000, 0.5, -10, "not-valid"])

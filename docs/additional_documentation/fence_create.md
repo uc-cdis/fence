@@ -66,10 +66,17 @@ fence-create client-modify --client CLIENT_NAME --urls http://localhost/api/v0/o
 That command should output any modifications to the client. Similarly, multiple URLs are
 allowed here too.
 
-Add `--append` argument to add new callback urls or allowed scopes to existing client (instead of replacing them) using `--append --urls` or `--append --allowed-scopes`
+Add `--append` argument to add new callback urls, allowed scopes or grant types to existing client (instead of replacing them) using `--append --urls`, `--append --allowed-scopes` or `--append --grant-types`
 ```bash
 fence-create client-modify --client CLIENT_NAME --urls http://localhost/api/v0/new/oauth2/authorize --append (--expires-in 30)
 ```
+
+Use `--grant-types` to change which OAuth2 grant types the client can use. Without `--append`, the given grant types replace the client's current ones. For example, to let an existing client also use [token exchange](token_exchange.md):
+```bash
+fence-create client-modify --client CLIENT_NAME --grant-types urn:ietf:params:oauth:grant-type:token-exchange --append
+```
+
+Grant types being added are checked the same way as when a client is created: `authorization_code` requires the client to have a user and redirect URLs, and token exchange requires a confidential client.
 
 ### Rotate client credentials
 

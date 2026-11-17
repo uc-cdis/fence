@@ -116,7 +116,7 @@ def parse_arguments():
     client_modify.add_argument("--allowed-scopes", required=False, nargs="+")
     client_modify.add_argument(
         "--append",
-        help="append either new allowed scopes or urls instead of replacing",
+        help="append new allowed scopes, urls or grant types instead of replacing",
         action="store_true",
         default=False,
     )
@@ -143,6 +143,12 @@ def parse_arguments():
     )
     client_modify.add_argument(
         "--expires-in", help="days until this client expires", required=False
+    )
+    client_modify.add_argument(
+        "--grant-types",
+        help="which OAuth2 grant types are enabled for this client; replaces "
+        "the current grant types unless --append is given",
+        nargs="+",
     )
 
     client_list = subparsers.add_parser("client-list")
@@ -462,6 +468,7 @@ def main():
             allowed_scopes=args.allowed_scopes,
             append=args.append,
             expires_in=args.expires_in,
+            grant_types=args.grant_types,
         )
     elif args.action == "client-delete":
         delete_client_action(DB, args.client)

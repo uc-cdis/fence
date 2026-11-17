@@ -51,6 +51,7 @@ from fence.models import (
     ServiceAccountToGoogleBucketAccessGroup,
     query_for_user,
     GA4GHVisaV1,
+    GrantType,
     get_client_expires_at,
 )
 from fence.scripting.google_monitor import email_users_without_access, validation_check
@@ -92,6 +93,7 @@ def modify_client_action(
     allowed_scopes=None,
     append=False,
     expires_in=None,
+    grant_types=None,
 ):
     driver = get_SQLAlchemyDriver(DB)
     with driver.session as s:
@@ -134,15 +136,82 @@ def modify_client_action(
                 else:
                     metadata["scope"] = " ".join(allowed_scopes)
                     logger.info("Updating allowed_scopes to {}".format(allowed_scopes))
+            if grant_types:
+                if append:
+                    new_grant_types = list(client.grant_types)
+                    new_grant_types += [
+                        g for g in grant_types if g not in new_grant_types
+                    ]
+                else:
+                    new_grant_types = list(dict.fromkeys(grant_types))
+                _validate_client_grant_types(client, new_grant_types, metadata)
+                metadata["grant_types"] = new_grant_types
+                logger.info("Updating grant_types to {}".format(new_grant_types))
+                if (
+                    GrantType.client_credentials.value in new_grant_types
+                    and not client.expires_at
+                    and not expires_in
+                ):
+                    logger.warning(
+                        "Credentials with the 'client_credentials' grant which will "
+                        "be used externally are required to expire within 12 "
+                        "months. Use the `--expires-in` parameter to add an "
+                        "expiration."
+                    )
             if expires_in:
                 client.expires_at = get_client_expires_at(
-                    expires_in=expires_in, grant_types=client.grant_types
+                    expires_in=expires_in,
+                    grant_types=metadata.get("grant_types") or client.grant_types,
                 )
             # Call setter on Json object to persist changes if any
             client.set_client_metadata(metadata)
         s.commit()
         if arborist is not None and policies:
             arborist.update_client(client.client_id, policies)
+
+
+def _validate_client_grant_types(client, grant_types, metadata):
+    """
+    Check that an existing client can use the grant types being added to it,
+    applying the rules ``Client`` applies when a client is created. Grant types
+    the client already has are not re-checked, so modifying an older client
+    is not blocked by a rule it predates.
+
+    Args:
+        client (Client): the client being modified
+        grant_types (list): the client's grant types after the modification
+        metadata (dict): the client's metadata after the other modifications in
+            the same command (e.g. new redirect URLs)
+
+    Raises:
+        ValueError: if a grant type is unsupported or the client cannot use it
+    """
+    supported_grant_types = [grant_type.value for grant_type in GrantType]
+    added = [g for g in grant_types if g not in client.grant_types]
+    unsupported = [g for g in added if g not in supported_grant_types]
+    if unsupported:
+        raise ValueError(
+            f"Grant types {unsupported} are not in supported types "
+            f"{supported_grant_types}"
+        )
+
+    if GrantType.code.value in added:
+        if not client.user_id:
+            raise ValueError(
+                "A username is required for the 'authorization_code' grant"
+            )
+        if not metadata.get("redirect_uris"):
+            raise ValueError(
+                "Redirect URL(s) are required for the 'authorization_code' grant"
+            )
+
+    # the token exchange grant only accepts client_secret_basic and
+    # client_secret_post, so a public client could never use it
+    if GrantType.token_exchange.value in added and client.is_confidential is False:
+        raise ValueError(
+            f"The '{GrantType.token_exchange.value}' grant requires a confidential "
+            "client; this client is public"
+        )
 
 
 def create_client_action(
