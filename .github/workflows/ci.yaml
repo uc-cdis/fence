@@ -18,13 +18,27 @@ jobs:
     with:
       python-version: '3.13'
       test-script: 'tests/ci_commands_script.sh'
-      run-coveralls: true
+      run-coveralls: ${{ github.repository == 'uc-cdis/fence' }}
 
   BuildImageAndPush:
     name: Build Image and Push
+    # uc-cdis/fence-private shares the gen3/fence ECR repo with public fence, so neither repo may
+    # build a tag the other owns. Pushes of `private/` branches and `-private` tags build in
+    # fence-private and nowhere else; everything else builds in public fence and nowhere else.
+    # fence-private's images go straight to ECR and are never published to public Quay.
+    if: >-
+      (github.repository == 'uc-cdis/fence-private') == (
+        github.event_name == 'push' && (
+          startsWith(github.ref, 'refs/heads/private/') ||
+          (startsWith(github.ref, 'refs/tags/') && endsWith(github.ref_name, '-private'))
+        )
+      )
     needs: Security
-    # https://github.com/uc-cdis/.github/blob/master/.github/workflows/image_build_push.yaml
-    uses: uc-cdis/.github/.github/workflows/image_build_push_native.yaml@master
+    # https://github.com/uc-cdis/.github/blob/master/.github/workflows/image_build_push_native.yaml
+    uses: uc-cdis/.github/.github/workflows/image_build_push_native.yaml@feat/images
+    with:
+      USE_ECR_ONLY: ${{ github.repository == 'uc-cdis/fence-private' }}
+      OVERRIDE_REPO_NAME: fence
     secrets:
       ECR_AWS_ACCESS_KEY_ID: ${{ secrets.ECR_AWS_ACCESS_KEY_ID }}
       ECR_AWS_SECRET_ACCESS_KEY: ${{ secrets.ECR_AWS_SECRET_ACCESS_KEY }}
