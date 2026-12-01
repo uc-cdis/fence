@@ -449,6 +449,25 @@ def generate_signed_access_token(
     if task_token_type:
         claims["context"]["task_token_type"] = task_token_type
 
+    if user and getattr(user, "tags", None):
+        import os
+
+        tags = {tag.key: tag.value for tag in user.tags}
+        for scope_name, claim_cfg in config.get("SCOPE_EXTRA_CLAIMS", {}).items():
+            if scope_name not in (scopes or []):
+                continue
+            claim_path = claim_cfg.get("claim")
+            if not claim_path:
+                continue
+            tag_value = tags.get(claim_cfg.get("user_tag", ""))
+            if not tag_value:
+                continue
+            parts = claim_path.split(".", 1)
+            if len(parts) == 2 and isinstance(claims.get(parts[0]), dict):
+                claims[parts[0]][parts[1]] = tag_value
+            else:
+                claims[claim_path] = tag_value
+
     logger.info(
         "issuing JWT access token with id [{}] to user sub [{}] and client id [{}]".format(
             jti, sub, client_id
