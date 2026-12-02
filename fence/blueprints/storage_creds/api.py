@@ -4,7 +4,11 @@ import flask
 from flask_restful import Resource
 
 from fence.auth import require_auth_header, current_token
-from fence.authz.auth import authorize as authz_authorize, can_user_get_task_token
+from fence.authz.auth import (
+    authorize as authz_authorize,
+    can_user_get_task_token,
+    get_task_token_ttls,
+)
 from fence.errors import Forbidden, UserError
 from fence.jwt.blacklist import blacklist_token
 from fence.jwt.dpop import jti_seen
@@ -211,12 +215,13 @@ class AccessKey(Resource):
 
         # get and validate the `expires_in` parameter
         max_ttl = config.get("MAX_ACCESS_TOKEN_TTL", 3600)
+        default_ttl = max_ttl
         if task_token_type:
-            # the classic max token TTL only applies to task tokens if a TTL is not configured for
+            # the classic token TTLs only apply to task tokens if TTLs are not configured for
             # this specific task token type
-            max_ttl = config["MAX_TASK_TOKEN_TTL"].get(task_token_type, max_ttl)
+            default_ttl, max_ttl = get_task_token_ttls(task_token_type)
         try:
-            expires_in = int(flask.request.args.get("expires_in", max_ttl))
+            expires_in = int(flask.request.args.get("expires_in", default_ttl))
         except ValueError:
             raise UserError(
                 f"Invalid 'expires_in' value '{flask.request.args['expires_in']}'"

@@ -566,9 +566,17 @@ MAX_API_KEY_TTL: 2592000
 # This is both the max and the default lifetime.
 MAX_ACCESS_TOKEN_TTL: 3600
 
-# The number of seconds after a task access token is issued until it expires. This max is
+# The number of seconds after a task access token is issued until it expires, when the
+# requesting user does not provide `expires_in`. Configured per task token type, and falls back
+# to `MAX_ACCESS_TOKEN_TTL`. The user must have access to this TTL (or blanket access to the task
+# token type) in Arborist.
+DEFAULT_TASK_TOKEN_TTL: {}
+# WORKFLOW: 86400
+
+# The maximum number of seconds after a task access token is issued until it expires. This max is
 # applied even if the requesting user has access to request a longer-lived token in Arborist.
-# This is configured per task token type, and falls back to `MAX_ACCESS_TOKEN_TTL`.
+# Configured per task token type, and falls back to the default TTL of the task token type. When
+# configured, it cannot be lower than the default TTL of the task token type.
 MAX_TASK_TOKEN_TTL: {}
 # WORKFLOW: 345600
 

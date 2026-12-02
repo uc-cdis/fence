@@ -391,6 +391,8 @@ def no_app_context_no_public_keys():
 def mock_arborist_requests(request):
     """
     This fixture returns a function which you call to mock out arborist endpoints.
+    Each path and method is mapped to either a `(content, code)` tuple or a callable
+    that returns a `(content, code)` tuple.
     Give it an argument in this format:
         {
             "arborist/health": {
@@ -398,6 +400,8 @@ def mock_arborist_requests(request):
             },
             "arborist/auth/request": {
                 "POST": ({"auth": False}, 403)
+                  OR:
+                "POST": my_callable
             }
         }
     """
@@ -436,7 +440,10 @@ def mock_arborist_requests(request):
                 mocked_response.status_code = 405
                 mocked_response.text = "METHOD NOT ALLOWED"
             else:
-                content, code = urls_to_responses[url][method]
+                response = urls_to_responses[url][method]
+                if callable(response):
+                    response = response(*args, **kwargs)
+                content, code = response
                 mocked_response.status_code = code
                 if isinstance(content, dict):
                     mocked_response.json.return_value = content
