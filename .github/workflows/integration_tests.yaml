@@ -8,6 +8,10 @@ jobs:
     uses: uc-cdis/.github/.github/workflows/integration_tests.yaml@master
     with:
       SERVICE_TO_TEST: fence
+      QUAY_REPO: fence
+      # if this is the private repo mirror: test the branch image from private ECR. The shared workflow
+      # runs this with `curl ... | bash` from the workspace, so the shell expands GITHUB_WORKSPACE.
+      SETUP_SCRIPT_2: ${{ github.repository == 'uc-cdis/fence-private' && 'file://${GITHUB_WORKSPACE}/.github/scripts/use-private-image.sh' || '' }}
     secrets:
       CI_TEST_ORCID_USERID: ${{ secrets.CI_TEST_ORCID_USERID }}
       CI_TEST_ORCID_PASSWORD: ${{ secrets.CI_TEST_ORCID_PASSWORD }}
