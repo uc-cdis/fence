@@ -1141,7 +1141,7 @@ GA4GH_PASSPORTS_TO_DRS_ENABLED: false
 # - POST /data/download/bulk
 MAX_BULK_DRS_REQUESTS: 100
 
-# RAS refresh_tokens expire in 15 days
+# This is a max: RAS refresh_tokens expire in up to 15 days
 RAS_REFRESH_EXPIRATION: 1296000
 # List of JWT issuers from which Fence will accept GA4GH visas
 GA4GH_VISA_ISSUER_ALLOWLIST:

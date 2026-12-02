@@ -229,7 +229,7 @@ class AccessKey(Resource):
         # check `expires_in` against the max expiration allowed
         if expires_in > max_ttl:
             raise UserError(
-                f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed '{max_ttl}s'"
+                f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed '({max_ttl}s)'"
             )
 
         # The api key and the user's access are checked before the DPoP proof, so that a
