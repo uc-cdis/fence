@@ -23,8 +23,16 @@ echo "SKIP_QUAY_BUILD=true" >> "$GITHUB_ENV"
 
 commit_epoch=$(date -d "$COMMIT_TIME" +%s)
 for attempt in $(seq 1 30); do
-  pushed=$(aws ecr describe-images --region us-east-1 --repository-name "$ecr_repo" \
-    --image-ids imageTag="$tag" --query 'imageDetails[0].imagePushedAt' --output text 2>/dev/null || true)
+  # A tag that doesn't exist yet means keep waiting. Any other error, such as the role lacking
+  # ecr:DescribeImages, fails.
+  if ! pushed=$(aws ecr describe-images --region us-east-1 --repository-name "$ecr_repo" \
+      --image-ids imageTag="$tag" --query 'imageDetails[0].imagePushedAt' --output text 2>&1); then
+    if [[ "$pushed" != *ImageNotFoundException* ]]; then
+      echo "::error::Could not look up ${ecr_repo}:${tag} in ECR: ${pushed}"
+      exit 1
+    fi
+    pushed=""
+  fi
   if [[ -n "$pushed" && "$pushed" != "None" ]] && (( $(date -d "$pushed" +%s) > commit_epoch )); then
     echo "Found ${ecr_repo}:${tag}, pushed at ${pushed}"
     exit 0
