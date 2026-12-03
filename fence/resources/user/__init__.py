@@ -62,6 +62,7 @@ def find_user(username, session):
 def get_user(current_session, username):
     user = udm.get_user(current_session, username)
     if not user:
+        logger.debug("user not found debug log")
         raise NotFound("user {} not found".format(username))
     return user
 
