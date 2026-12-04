@@ -2269,10 +2269,8 @@ class UserSyncer(object):
                 incoming_policies,
                 user_yaml,
                 expires=expires,
-                remove_users_with_no_policies=True,
-                # The visa flow (single_user_sync) has just evaluated this user's visas, so only
-                # a full usersync should keep users for holding them.
-                fence_user=None if single_user_sync else user,
+                remove_users_with_no_policies=not single_user_sync,
+                fence_user=user,
             )
 
         if user_yaml:
