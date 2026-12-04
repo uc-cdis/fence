@@ -203,8 +203,22 @@ def test_introspect_query_token_returns_none_for_invalid_jwt(app):
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def fresh_refresh_token(kid, rsa_private_key):
+    """A function-scoped refresh token so revocation tests don't pollute the shared session fixture."""
+    import jwt as pyjwt
+    import tests.utils as utils
+
+    claims = utils.default_claims()
+    claims["pur"] = "refresh"
+    claims["azp"] = "test-client"
+    return pyjwt.encode(
+        claims, key=rsa_private_key, headers={"kid": kid}, algorithm="RS256"
+    )
+
+
 def test_revoke_endpoint_success_with_valid_credentials(
-    client, oauth_client, encoded_jwt_refresh_token
+    client, oauth_client, fresh_refresh_token
 ):
     """Successful revocation of a refresh token returns HTTP 200 (RFC 7009)."""
     auth_header = create_basic_header(
@@ -212,7 +226,7 @@ def test_revoke_endpoint_success_with_valid_credentials(
     )
     response = client.post(
         "/oauth2/revoke",
-        data={"token": encoded_jwt_refresh_token},
+        data={"token": fresh_refresh_token},
         headers=auth_header,
     )
     assert response.status_code == 200, response.data
