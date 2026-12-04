@@ -1192,6 +1192,86 @@ def test_sync_grant_arborist_policies_remove_users_with_no_policies(
 
 
 @pytest.mark.parametrize("syncer", ["google"], indirect=True)
+@pytest.mark.parametrize(
+    "visa_expires_in, expect_deleted",
+    [
+        (None, True),  # no visas
+        (-1000, True),  # only an expired visa
+        (1000, False),  # an unexpired visa
+    ],
+)
+def test_sync_grant_arborist_policies_keeps_user_with_unexpired_visas(
+    syncer,
+    db_session,
+    visa_expires_in,
+    expect_deleted,
+):
+    """
+    Test that a user with no usersync granted policies is not deleted from Arborist if they hold an active visa.
+    """
+    fence_user = models.User(username="TESTUSERB")
+    if visa_expires_in is not None:
+        fence_user.ga4gh_visas_v1.append(
+            models.GA4GHVisaV1(
+                ga4gh_visa="encoded-visa",
+                source="https://stsstg.nih.gov/passport/dbgap",
+                type="https://ras.nih.gov/visas/v1.1",
+                asserted=int(time.time()),
+                expires=int(time.time()) + visa_expires_in,
+            )
+        )
+
+    syncer.arborist_client = MagicMock()
+    syncer.arborist_client.get_user.return_value = {"policies": []}
+
+    syncer._grant_arborist_policies(
+        username="TESTUSERB",
+        incoming_policies=set(),
+        user_yaml=None,
+        remove_users_with_no_policies=True,
+        fence_user=fence_user,
+    )
+
+    if expect_deleted:
+        syncer.arborist_client.delete_user.assert_called_once_with("TESTUSERB")
+    else:
+        syncer.arborist_client.delete_user.assert_not_called()
+        syncer.arborist_client.revoke_all_policies_for_user.assert_called_once_with(
+            "TESTUSERB"
+        )
+
+
+@pytest.mark.parametrize("syncer", ["google"], indirect=True)
+def test_update_authz_in_arborist_keeps_visa_only_user(syncer, db_session):
+    """
+    Test that a full sync does not delete a visa-only user from Arborist when their visa grant
+    is missing from Arborist, while still deleting a user with no access at all.
+    """
+    visa_user = models.User(username="visa_only_user")
+    visa_user.ga4gh_visas_v1.append(
+        models.GA4GHVisaV1(
+            ga4gh_visa="encoded-visa",
+            source="https://stsstg.nih.gov/passport/dbgap",
+            type="https://ras.nih.gov/visas/v1.1",
+            asserted=int(time.time()),
+            expires=int(time.time()) + 1000,
+        )
+    )
+    db_session.add_all([visa_user, models.User(username="no_access_user")])
+    db_session.commit()
+
+    syncer.arborist_client = MagicMock()
+    syncer.arborist_client.get_users.return_value.json = {
+        "users": [{"name": "visa_only_user"}, {"name": "no_access_user"}]
+    }
+    syncer.arborist_client.get_user.return_value = {"policies": []}
+
+    assert syncer._update_authz_in_arborist(db_session, {}, user_yaml=None)
+
+    syncer.arborist_client.delete_user.assert_called_once_with("no_access_user")
+
+
+@pytest.mark.parametrize("syncer", ["google"], indirect=True)
 def test_sync_grant_arborist_policies_check_no_calls_made(
     syncer,
     db_session,
