@@ -1,3 +1,4 @@
+import os
 import time
 import uuid
 from enum import Enum
@@ -8,6 +9,7 @@ from authlib.oidc.core.util import create_half_hash
 
 from cdislogging import get_logger
 import jwt
+from sqlalchemy.orm.exc import DetachedInstanceError
 
 from fence.auth import GEN3_AUDIENCE
 from fence.jwt import keys
@@ -449,17 +451,20 @@ def generate_signed_access_token(
     if task_token_type:
         claims["context"]["task_token_type"] = task_token_type
 
-    if user and getattr(user, "tags", None):
-        import os
-
-        tags = {tag.key: tag.value for tag in user.tags}
+    try:
+        user_tags = (
+            {tag.key: tag.value for tag in user.tags} if user and user.tags else {}
+        )
+    except DetachedInstanceError:
+        user_tags = {}
+    if user_tags:
         for scope_name, claim_cfg in config.get("SCOPE_EXTRA_CLAIMS", {}).items():
             if scope_name not in (scopes or []):
                 continue
             claim_path = claim_cfg.get("claim")
             if not claim_path:
                 continue
-            tag_value = tags.get(claim_cfg.get("user_tag", ""))
+            tag_value = user_tags.get(claim_cfg.get("user_tag", ""))
             if not tag_value:
                 continue
             parts = claim_path.split(".", 1)
@@ -567,10 +572,12 @@ def generate_id_token(
         aud.append(GEN3_AUDIENCE)
     claims["aud"] = aud
 
-    if user.tags:
-        claims["context"]["user"]["tags"] = {tag.key: tag.value for tag in user.tags}
-        import os
-
+    try:
+        id_token_tags = {tag.key: tag.value for tag in user.tags} if user.tags else {}
+    except DetachedInstanceError:
+        id_token_tags = {}
+    if id_token_tags:
+        claims["context"]["user"]["tags"] = id_token_tags
         for claim_name, claim_cfg in config.get("SCOPE_EXTRA_CLAIMS", {}).items():
             if claim_name not in (scopes or []):
                 continue
