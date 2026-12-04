@@ -22,7 +22,8 @@ class FenceConfig(Config):
     def post_process(self):
         # backwards compatibility if no new YAML cfg provided
         # these cfg use to be in settings.py so we need to make sure they gets defaulted
-        default_config = yaml_load(open(DEFAULT_CFG_PATH))
+        with open(DEFAULT_CFG_PATH) as f:
+            default_config = yaml_load(f)
 
         defaults = [
             "APPLICATION_ROOT",
@@ -77,6 +78,8 @@ class FenceConfig(Config):
             logger.debug(
                 "Environment variable 'INDEXD_PASSWORD' empty or not set: using 'INDEXD_PASSWORD' field from config file"
             )
+
+        self._validate_task_token_ttls()
 
         if self._configs.get("DPOP_ENABLED"):
             logger.info("DPoP is enabled.")
@@ -226,6 +229,23 @@ class FenceConfig(Config):
                     raise Exception(error)
 
         self._validate_parent_child_studies(self._configs["dbGaP"])
+
+    def _validate_task_token_ttls(self):
+        """
+        `MAX_TASK_TOKEN_TTL[type]` cannot be lower than the default TTL of that task
+        token type (`DEFAULT_TASK_TOKEN_TTL[type]`, which falls back to `MAX_ACCESS_TOKEN_TTL`).
+        """
+        default_ttls = self._configs.get("DEFAULT_TASK_TOKEN_TTL") or {}
+        max_ttls = self._configs.get("MAX_TASK_TOKEN_TTL") or {}
+        fallback_default_ttl = self._configs.get("MAX_ACCESS_TOKEN_TTL", 3600)
+        for task_token_type, max_ttl in max_ttls.items():
+            default_ttl = default_ttls.get(task_token_type, fallback_default_ttl)
+            if max_ttl < default_ttl:
+                raise Exception(
+                    "MAX_TASK_TOKEN_TTL for task token type '{}' ({}) cannot be lower than its default TTL ({})".format(
+                        task_token_type, max_ttl, default_ttl
+                    )
+                )
 
     @staticmethod
     def _validate_parent_child_studies(dbgap_configs):

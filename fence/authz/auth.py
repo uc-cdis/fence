@@ -76,6 +76,26 @@ def check_arborist_auth(resource, method):
     return decorator
 
 
+def get_task_token_ttls(task_token_type: str) -> tuple:
+    """
+    Get the default and max lifetimes (in seconds) configured for a task token type.
+
+    The default falls back to `MAX_ACCESS_TOKEN_TTL` and the max falls back to the default if
+    they are not configured for this specific task token type.
+
+    Args:
+        task_token_type (str): the type of task token being requested
+
+    Returns:
+        tuple: (default TTL, max TTL)
+    """
+    default_ttl = config["DEFAULT_TASK_TOKEN_TTL"].get(
+        task_token_type, config["MAX_ACCESS_TOKEN_TTL"]
+    )
+    max_ttl = config["MAX_TASK_TOKEN_TTL"].get(task_token_type, default_ttl)
+    return default_ttl, max_ttl
+
+
 def can_user_get_task_token(
     task_token_type: str, expires_in: int, username: str
 ) -> bool:
@@ -85,7 +105,7 @@ def can_user_get_task_token(
     task token of type "FOO" that expires exactly in 100 seconds.
 
     A user with access to `/services/fence/task-token/FOO` (no exact value)
-    can request a task token of any expiration.
+    can request a task token of any expiration up to `MAX_TASK_TOKEN_TTL`.
 
     Args:
         task_token_type (str): the type of task token being requested
@@ -101,9 +121,7 @@ def can_user_get_task_token(
     if expires_in <= 0:
         return False
 
-    max_task_token_ttl = config["MAX_TASK_TOKEN_TTL"].get(
-        task_token_type, config["MAX_ACCESS_TOKEN_TTL"]
-    )
+    _, max_task_token_ttl = get_task_token_ttls(task_token_type)
     if expires_in > max_task_token_ttl:
         return False
 

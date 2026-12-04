@@ -16,7 +16,7 @@ An `expires_in` query parameter may be included to request a specific token life
 POST /credentials/api/access_token?task_token=<task_token_type>&expires_in=<seconds>
 ```
 
-If `expires_in` is omitted, the request defaults to the maximum lifetime the user is authorized for (see [User Authorization](#user-authorization) below). **This is expected to be the common case**.
+If `expires_in` is omitted, the token gets the default lifetime for its type (`DEFAULT_TASK_TOKEN_TTL`), and the user must have access to that lifetime (see [User Authorization](#user-authorization) below). **This is expected to be the common case**. A request for a lifetime greater than `MAX_TASK_TOKEN_TTL` is always rejected.
 
 Authorization for this request is governed by Arborist resource policies.
 
@@ -28,17 +28,25 @@ To enable Task Tokens on a Gen3 commons, configure the following fields in the F
 # Task token types that can be requested by users.
 ALLOWED_TASK_TOKEN_TYPES: []
 
-# The number of seconds after a task access token is issued until it expires.
-# This max is applied even if the requesting user has access to request a
-# longer-lived token in Arborist. This is configured per task token type,
+# The number of seconds after a task access token is issued until it expires,
+# when the user does not provide `expires_in`. Configured per task token type,
 # and falls back to MAX_ACCESS_TOKEN_TTL.
+DEFAULT_TASK_TOKEN_TTL: {}
+# Example:
+# WORKFLOW: 86400
+
+# The maximum number of seconds after a task access token is issued until it
+# expires. This max is applied even if the requesting user has access to request
+# a longer-lived token in Arborist. Configured per task token type, and falls
+# back to the default TTL of the task token type.
 MAX_TASK_TOKEN_TTL: {}
 # Example:
 # WORKFLOW: 345600
 ```
 
 - **`ALLOWED_TASK_TOKEN_TYPES`** — an allowlist of task token types the commons supports. A user can only request a token type that appears in this list, regardless of their Arborist permissions.
-- **`MAX_TASK_TOKEN_TTL`** — a per-token-type ceiling on token lifetime, in seconds. If a token type isn't listed here, its max TTL falls back to `MAX_ACCESS_TOKEN_TTL`. This cap is enforced unconditionally — it overrides whatever lifetime a user's Arborist policy would otherwise allow.
+- **`DEFAULT_TASK_TOKEN_TTL`** — a per-token-type default token lifetime, in seconds, applied when the user omits `expires_in`. If a token type isn't listed here, its default TTL falls back to `MAX_ACCESS_TOKEN_TTL`.
+- **`MAX_TASK_TOKEN_TTL`** — a per-token-type ceiling on token lifetime, in seconds. If a token type isn't listed here, its max TTL falls back to its default TTL. When configured, it **cannot be lower than** the default TTL of the same token type (Fence refuses to start otherwise). This cap is enforced unconditionally — it overrides whatever lifetime a user's Arborist policy would otherwise allow.
 
 ## User Authorization
 
@@ -52,11 +60,11 @@ To request a task token of type `FOO`, a user must have `create` access on the `
 /services/fence/task-token/FOO
 ```
 
-A user with this access may request a `FOO` task token of **any** lifetime, up to and including the operator-configured `MAX_TASK_TOKEN_TTL`. If the user omits `expires_in` from their request, they're granted a token with the maximum lifetime they're entitled to — this is the expected default behavior, and we recommend operators grant unscoped access (rather than time-scoped access, below) unless there's a specific need to restrict a user to a shorter-lived token.
+A user with this access may request a `FOO` task token of **any** lifetime, up to and including the operator-configured `MAX_TASK_TOKEN_TTL`. If the user omits `expires_in` from their request, they're granted a token with the default lifetime (`DEFAULT_TASK_TOKEN_TTL`) — this is the expected default behavior, and we recommend operators grant unscoped access (rather than time-scoped access, below) unless there's a specific need to restrict a user to a shorter-lived token.
 
-### Time-scoped access (uncommon — for explicit, shorter-lived restrictions)
+### Time-scoped access (for explicit lifetime restrictions)
 
-Access can optionally be scoped to a fixed, shorter token lifetime by appending a duration (in seconds) to the resource path:
+Access can optionally be scoped to a fixed token lifetime by appending a duration (in seconds) to the resource path:
 
 ```
 /services/fence/task-token/FOO/100
@@ -64,9 +72,11 @@ Access can optionally be scoped to a fixed, shorter token lifetime by appending 
 
 A user with `create` access on this resource can request a `FOO` task token with `expires_in` that matches exactly **100 seconds**. Requesting a different value for `expires_in` will fail.
 
-Note: For time scoped requests, the `expires_in` query parameter must be included when requesting for a task-token and must match the value in the user mapping.
+A user can have access to several exact values (e.g. `/services/fence/task-token/FOO/100` and `/services/fence/task-token/FOO/200`), and may then request any of them.
 
-This is intended for the uncommon case where a specific user, or token type, needs to be restricted to a token lifetime shorter than the operator-configured max. The exact value a user is restricted to should be communicated to them out-of-band (e.g. documentation, direct communication), since Fence does not expose a user's permitted value in its API responses.
+Note: A user can only omit the `expires_in` query parameter (and get the default lifetime) if they have access to the default lifetime, i.e. `/services/fence/task-token/FOO/<DEFAULT_TASK_TOKEN_TTL>` (or blanket access). A user who only has access to `/services/fence/task-token/FOO/100` must include `expires_in=100`. The value can be shorter or longer than the default lifetime, up to `MAX_TASK_TOKEN_TTL`.
+
+This is intended for the case where a specific user, or token type, needs to be restricted to specific token lifetimes. The exact value a user is restricted to should be communicated to them out-of-band (e.g. documentation, direct communication), since Fence does not expose a user's permitted value in its API responses.
 
 > If an Arborist policy in `user.yaml` grants a user an exact value greater than `MAX_TASK_TOKEN_TTL`, that user will never be able to receive a task token via that policy — the request fails outright rather than being capped or floored. `MAX_TASK_TOKEN_TTL` in the Fence config is the authoritative ceiling, and a `user.yaml` entry should never be relied upon as the sole enforcement of the maximum.
 
@@ -101,9 +111,10 @@ With this policy, `u1` can request a `FOO` task token only with a TTL == 100 sec
 | `ALLOWED_TASK_TOKEN_TYPES` (operator config) | Gates which token types exist on the commons at all |
 | Arborist `create` access on `/services/fence/task-token/{type}` | Gates whether a user can request that type; grants any lifetime up to the operator max (the common case) |
 | Arborist `create` access on `/services/fence/task-token/{type}/{seconds}` | Restricts a specific user to an exact TTL (the uncommon, explicitly-configured case). If this exact value exceeds `MAX_TASK_TOKEN_TTL`, requests via this policy fail outright |
-| `MAX_TASK_TOKEN_TTL[{type}]` (operator config, falls back to `MAX_ACCESS_TOKEN_TTL`) | Hard ceiling on TTL for unscoped requests — applies unconditionally. For exact-value (time-scoped) grants, exceeding this ceiling causes the request to fail rather than being capped |
+| `DEFAULT_TASK_TOKEN_TTL[{type}]` (operator config, falls back to `MAX_ACCESS_TOKEN_TTL`) | Lifetime used when `expires_in` is omitted. The user needs access to this lifetime (via blanket or exact-value access) |
+| `MAX_TASK_TOKEN_TTL[{type}]` (operator config, falls back to the default TTL; cannot be lower than it) | Hard ceiling on TTL for unscoped requests — applies unconditionally. For exact-value (time-scoped) grants, exceeding this ceiling causes the request to fail rather than being capped |
 
-For unscoped (basic access) requests, the effective TTL is the **minimum** of the user-requested TTL (or the operator max, if `expires_in` was omitted) and the operator-configured `MAX_TASK_TOKEN_TTL`. For time-scoped (exact-value) requests, the granted TTL is exactly the Arborist-configured value — but only if that value does not exceed `MAX_TASK_TOKEN_TTL`; otherwise the request fails.
+For unscoped (basic access) requests, the effective TTL is the user-requested TTL (or `DEFAULT_TASK_TOKEN_TTL`, if `expires_in` was omitted); a request above `MAX_TASK_TOKEN_TTL` fails. For time-scoped (exact-value) requests, the granted TTL is exactly the Arborist-configured value — but only if that value does not exceed `MAX_TASK_TOKEN_TTL`; otherwise the request fails.
 
 ## DPoP-Bound Task Tokens (optional)
 

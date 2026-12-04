@@ -415,7 +415,7 @@ class Oauth2ClientBase(object):
         db_session.add(upstream_refresh_token)
         db_session.commit()
         self.logger.info(
-            f"Refresh token has been persisted for user: {user} , with expiration of {expires}"
+            f"Refresh token has been persisted for user: {user}, with expiration of {expires}"
         )
 
     def get_groups_from_token(self, decoded_access_token, group_prefix=""):
