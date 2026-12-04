@@ -2036,16 +2036,18 @@ class UserSyncer(object):
                 and not incoming_policies
                 and not user_existing_policies
             ):
-                # Don't remove users who have active visas
-                if fence_user and any(
+                # This is a user without any access in Arborist
+                # (other than anonymous and logged-in groups),
+                # but they may still have active visas in Fence.
+                has_active_visas = fence_user and any(
                     visa.expires > time.time() for visa in fence_user.ga4gh_visas_v1
-                ):
+                )
+                if has_active_visas:
                     self.logger.info(
                         f"Not deleting user {username} from Arborist (since they have "
                         "unexpired GA4GH visas)."
                     )
                 else:
-                    # user without any access (other than anonymous and logged-in groups).
                     # cleanup: remove from the arborist DB so we do not check their access again
                     # every time this code runs.
                     self.logger.info(
