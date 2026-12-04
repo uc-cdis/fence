@@ -5,6 +5,7 @@ import jwt
 
 from tests.utils import iat_and_exp
 
+from fence.config import config
 from fence.jwt.token import generate_signed_access_token, generate_signed_session_token
 from fence.jwt.errors import JWTSizeError
 
@@ -75,3 +76,126 @@ def test_task_token_access_token(
         assert (
             payload["context"]["task_token_type"] == task_token_type
         ), f"Expected task_token_type '{task_token_type}', but got {payload['context']['task_token_type']}"
+
+
+class TestScopeExtraClaimsAccessToken:
+    class _FakeTag:
+        def __init__(self, key, value):
+            self.key = key
+            self.value = value
+
+    class _FakeUser:
+        id = 42
+        username = "test"
+        is_admin = False
+        google_proxy_group_id = None
+        tags = []
+
+    def _make_user(self, tags):
+        u = self._FakeUser()
+        u.tags = [self._FakeTag(k, v) for k, v in tags.items()]
+        return u
+
+    def test_context_patient_written_when_launch_patient_in_scopes(
+        self, app, kid, rsa_private_key, monkeypatch
+    ):
+        monkeypatch.setitem(
+            config,
+            "SCOPE_EXTRA_CLAIMS",
+            {
+                "launch/patient": {
+                    "claim": "context.patient",
+                    "user_tag": "fhir_patient_id",
+                }
+            },
+        )
+        _, exp = iat_and_exp()
+        result = generate_signed_access_token(
+            kid,
+            rsa_private_key,
+            exp,
+            ["openid", "launch/patient"],
+            user=self._make_user({"fhir_patient_id": "85"}),
+        )
+        payload = jwt.decode(
+            result.token, options={"verify_signature": False}, algorithms=["RS256"]
+        )
+        assert payload["context"]["patient"] == "85"
+
+    def test_context_patient_absent_when_scope_not_requested(
+        self, app, kid, rsa_private_key, monkeypatch
+    ):
+        monkeypatch.setitem(
+            config,
+            "SCOPE_EXTRA_CLAIMS",
+            {
+                "launch/patient": {
+                    "claim": "context.patient",
+                    "user_tag": "fhir_patient_id",
+                }
+            },
+        )
+        _, exp = iat_and_exp()
+        result = generate_signed_access_token(
+            kid,
+            rsa_private_key,
+            exp,
+            ["openid"],
+            user=self._make_user({"fhir_patient_id": "85"}),
+        )
+        payload = jwt.decode(
+            result.token, options={"verify_signature": False}, algorithms=["RS256"]
+        )
+        assert "patient" not in payload["context"]
+
+    def test_context_patient_absent_when_tag_missing(
+        self, app, kid, rsa_private_key, monkeypatch
+    ):
+        monkeypatch.setitem(
+            config,
+            "SCOPE_EXTRA_CLAIMS",
+            {
+                "launch/patient": {
+                    "claim": "context.patient",
+                    "user_tag": "fhir_patient_id",
+                }
+            },
+        )
+        _, exp = iat_and_exp()
+        result = generate_signed_access_token(
+            kid,
+            rsa_private_key,
+            exp,
+            ["openid", "launch/patient"],
+            user=self._make_user({}),
+        )
+        payload = jwt.decode(
+            result.token, options={"verify_signature": False}, algorithms=["RS256"]
+        )
+        assert "patient" not in payload["context"]
+
+    def test_entries_without_claim_key_are_skipped(
+        self, app, kid, rsa_private_key, monkeypatch
+    ):
+        monkeypatch.setitem(
+            config,
+            "SCOPE_EXTRA_CLAIMS",
+            {
+                "fhirUser": {
+                    "base_url_env": "FHIR_BASE_URL",
+                    "user_tag": "fhir_user_id",
+                }
+            },
+        )
+        _, exp = iat_and_exp()
+        result = generate_signed_access_token(
+            kid,
+            rsa_private_key,
+            exp,
+            ["openid", "fhirUser"],
+            user=self._make_user({"fhir_user_id": "Practitioner/abc"}),
+        )
+        payload = jwt.decode(
+            result.token, options={"verify_signature": False}, algorithms=["RS256"]
+        )
+        assert "fhirUser" not in payload
