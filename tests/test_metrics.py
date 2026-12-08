@@ -619,12 +619,12 @@ def test_presigned_url_log_audit_headers(
         assert payload["action"] == "download"
         assert payload["protocol"] == protocol
 
-        additional = payload.get("additional_data", [])
-        assert "X-Forwarded-For:1.2.3.4, 5.6.7.8" in additional
+        additional = payload.get("additional_data", {})
+        assert additional["X-Forwarded-For"] == "1.2.3.4, 5.6.7.8"
         # Check for the inclusion for User-Agent, duration and bytes, but not the actual values to make the tests less brittle
-        assert any(s.startswith("User-Agent:") for s in additional)
-        assert any(s.startswith("duration:") for s in additional)
-        assert any(s.startswith("bytes:") for s in additional)
+        assert additional["User-Agent"]
+        assert "duration" in additional
+        assert "bytes" in additional
 
 
 #################################
@@ -803,12 +803,13 @@ def test_bulk_presigned_url_log_per_file(
         "protocol": "s3",
         "username": user_client.username,
         "sub": user_client.user_id,
-        "additional_data": [
-            "User-Agent:pytest",
-            mock.ANY,  # duration
-            "http_method:POST",
-            {"bulk": True, "bulk_files": []},
-        ],
+        "additional_data": {
+            "User-Agent": "pytest",
+            "duration": mock.ANY,
+            "http_method": "POST",
+            "bulk": True,
+            "bulk_files": [],
+        },
     }
     assert audit_service_requests.post.call_args_list == [
         presigned_url_log_call(
@@ -935,7 +936,7 @@ def test_bulk_drs_two_passport_users(client, mock_bulk_download):
 
 
 @pytest.mark.parametrize("idp", all_available_idps())
-@pytest.mark.parametrize("login_schema_version", [1.0, 2.0])
+@pytest.mark.parametrize("login_schema_version", [1.0, 2.0, 2.1])
 def test_login_log_login_endpoint(
     client,
     idp,
@@ -955,6 +956,7 @@ def test_login_log_login_endpoint(
     monkeypatch.setitem(config, "ENABLE_AUDIT_LOGS", {"login": True})
 
     idp_name, username, callback_endpoint, headers = mocks_for_idp_oauth2_callbacks
+    headers["X-Forwarded-For"] = "1.2.3.4"
 
     with audit_service_mocker as audit_service_requests:
         AUDIT_SCHEMA_CACHE.clear()
@@ -981,25 +983,25 @@ def test_login_log_login_endpoint(
         # audit logs redact the `code` and `state` query parameters
         logged_path = path.replace(LOGIN_STATE_FOR_TESTS, "redacted")
         user_sub = db_session.query(User).filter(User.username == username).first().id
+        expected = {
+            "request_url": logged_path,
+            "status_code": 200,
+            "username": username,
+            "sub": user_sub,
+            "idp": idp_name,
+            "fence_idp": None,
+            "shib_idp": None,
+            "client_id": None,
+        }
+        if login_schema_version >= 2:
+            expected["ip"] = (
+                "flask.request.remote_addr=127.0.0.1 "
+                "x_forwarded_headers=['X-Forwarded-For: 1.2.3.4']"
+            )
+        if login_schema_version >= 2.1:
+            expected["additional_data"] = {"X-Forwarded-For": "1.2.3.4"}
         audit_service_requests.post.assert_called_once_with(
-            "http://audit-service/log/login",
-            json={
-                "request_url": logged_path,
-                "status_code": 200,
-                "username": username,
-                "sub": user_sub,
-                "idp": idp_name,
-                "fence_idp": None,
-                "shib_idp": None,
-                "client_id": None,
-                **(
-                    {}
-                    if login_schema_version == 1.0
-                    else {
-                        "ip": "flask.request.remote_addr=127.0.0.1 x_forwarded_headers=[]"
-                    }
-                ),
-            },
+            "http://audit-service/log/login", json=expected
         )
 
     # check prometheus metrics
@@ -1272,7 +1274,7 @@ def test_presigned_url_log_additional_data_does_not_carry_over_between_calls(
     assert [
         call.kwargs["json"]["additional_data"]
         for call in audit_service_requests.post.call_args_list
-    ] == [[{"bulk": False, "bulk_files": []}]] * 2
+    ] == [{"bulk": False, "bulk_files": []}] * 2
 
 
 ######################

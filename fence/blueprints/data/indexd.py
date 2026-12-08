@@ -128,7 +128,7 @@ def get_signed_url_for_file(
                 audit_data = {
                     "username": username,
                     "sub": user.id,
-                    "additional_data": audit_headers or [],
+                    "additional_data": audit_headers or {},
                 }
                 logger.info(
                     f"passport with multiple user ids is attempting data access. audit log: {audit_data}"
@@ -138,7 +138,7 @@ def get_signed_url_for_file(
             flask.g.audit_data = {
                 "username": username,
                 "sub": user.id,
-                "additional_data": audit_headers or [],
+                "additional_data": audit_headers or {},
             }
     else:
         auth_info = _get_auth_info_for_id_or_from_request(
@@ -147,7 +147,7 @@ def get_signed_url_for_file(
         flask.g.audit_data = {
             "username": auth_info["username"],
             "sub": auth_info["user_id"],
-            "additional_data": audit_headers or [],
+            "additional_data": audit_headers or {},
         }
     indexed_file = IndexedFile(file_id)
     default_expires_in = config.get("MAX_PRESIGNED_URL_TTL", 3600)
@@ -254,7 +254,7 @@ def bulk_get_signed_url_for_file(
     # Add to flask.g.audit data instead of replacing the whole dict.
     # A DRS request calls this once per access ID (e.g. gs and s3).
     audit_data = flask.g.setdefault("audit_data", {})
-    audit_data["additional_data"] = audit_headers or []
+    audit_data["additional_data"] = audit_headers or {}
     audit_data.setdefault("bulk_files", [])
 
     indexed_files = BulkIndexedFiles(guids)
@@ -2279,34 +2279,30 @@ def verify_data_upload_bucket_configuration(bucket):
 
 def collect_x_forwarded_headers(headers):
     """
-    Return a list of X-* headers formatted as "header:value" strings.
+    Return a dict of X-* headers keyed by header name.
 
     Args:
         headers (Iterable[Tuple[str, str]]): Header name/value pairs.
 
     Returns:
-        List[str]: X-* headers in "header:value" format.
+        dict: X-* headers.
     """
-    x_forwarded_headers = [
-        f"{header}:{value}" for header, value in headers if "X-" in header
-    ]
-    return x_forwarded_headers
+    return {header: value for header, value in headers if "X-" in header}
 
 
 def collect_audit_headers(headers):
     """
     Collect request headers used for audit logging.
 
-    Returns a list containing all X-* headers along with the User-Agent
-    header, formatted as "Header-Name:value" strings.
+    Returns a dict containing all X-* headers along with the User-Agent
+    header. The audit-service requires `additional_data` to be a dict.
 
     Args:
         headers: A mapping of HTTP request headers.
 
     Returns:
-        A list of formatted header strings for audit purposes.
+        dict: Header name/value pairs for audit purposes.
     """
-    x_forwarded_headers = collect_x_forwarded_headers(headers)
-    user_agent = f"User-Agent:{headers.get('User-Agent')}"
-    audit_headers = x_forwarded_headers + [user_agent]
+    audit_headers = collect_x_forwarded_headers(headers)
+    audit_headers["User-Agent"] = headers.get("User-Agent")
     return audit_headers
