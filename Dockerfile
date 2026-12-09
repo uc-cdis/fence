@@ -36,9 +36,11 @@ COPY --chown=gen3:gen3 ./deployment/wsgi/wsgi.py /$appname/wsgi.py
 # install the app
 RUN poetry install --without dev --no-interaction
 
-# Setup version info
+# Setup version info, then delete .git so the final stage, which copies /${appname}, never gets the
+# repo's history, branches or tags
 RUN git config --global --add safe.directory ${appname} && COMMIT=`git rev-parse HEAD` && echo "COMMIT=\"${COMMIT}\"" > $appname/version_data.py \
-    && VERSION=`git describe --always --tags` && echo "VERSION=\"${VERSION}\"" >> $appname/version_data.py
+    && VERSION=`git describe --always --tags` && echo "VERSION=\"${VERSION}\"" >> $appname/version_data.py \
+    && rm -rf /${appname}/.git
 
 
 
