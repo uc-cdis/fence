@@ -205,6 +205,22 @@ class FenceConfig(Config):
                 "Visa parsing on login is enabled but `ENABLE_VISA_UPDATE_CRON` is disabled!"
             )
 
+        if not isinstance(self._configs["RAS_PREFER_ERA_IDENTITY"], bool):
+            raise TypeError(
+                "Expected 'RAS_PREFER_ERA_IDENTITY' configuration to be a boolean."
+            )
+        if self._configs["RAS_PREFER_ERA_IDENTITY"]:
+            unmet = []
+            if not self._configs["GLOBAL_PARSE_VISAS_ON_LOGIN"]:
+                unmet.append("GLOBAL_PARSE_VISAS_ON_LOGIN")
+            if not self._configs["ENABLE_VISA_UPDATE_CRON"]:
+                unmet.append("ENABLE_VISA_UPDATE_CRON")
+            if unmet:
+                raise Exception(
+                    f"eRA identity favoritism is enabled but these are disabled: "
+                    f"{", ".join(unmet)}"
+                )
+
         for idp_id, idp in self._configs.get("OPENID_CONNECT", {}).items():
             if not isinstance(idp, dict):
                 raise TypeError(
@@ -227,6 +243,18 @@ class FenceConfig(Config):
                     error = f"Error: is_authz_groups_sync_enabled is enabled for idp '{idp_id}' but ARBORIST url is not configured"
                     logger.error(error)
                     raise Exception(error)
+
+            if (
+                idp_id == "ras"
+                and self._configs["RAS_PREFER_ERA_IDENTITY"]
+                and "federated_identities_ial2" not in idp.get("scope").split(" ")
+            ):
+                logger.warning(
+                    "eRA identity favoritism is enabled, but the current `OPENID_CONNECT` "
+                    "configuration for RAS does not request any eRA identity information. To "
+                    "fully enable eRA identity favoritism, append `federated_identities_ial2` "
+                    "to `OPENID_CONNECT.ras.scope`."
+                )
 
         self._validate_parent_child_studies(self._configs["dbGaP"])
 
