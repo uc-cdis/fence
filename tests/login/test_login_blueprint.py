@@ -220,3 +220,131 @@ def test_hide_idps_logins(
     # names have been removed
     assert all(name not in new_names for name in expected_hidden_names)
     assert set(new_names) == set(all_names) - set(expected_hidden_names)
+
+
+CILOGON_IDP_LIST_URL = "https://cilogon.org/idplist/"
+CILOGON_CACHE_KEY = "all_cilogon_upstream_idps"
+
+
+@pytest.fixture(scope="function")
+def cilogon_idp_discovery(monkeypatch, get_all_upstream_idps_data_patcher):
+    """
+    Enable CILogon IdP discovery and add CILogon login options that use it.
+    Not set in `test-fence-config.yaml` because the default "CILogon Login" option
+    does not set `upstream_idps`, which is required when `idp_discovery` is set.
+    """
+    monkeypatch.setitem(
+        config["OPENID_CONNECT"]["cilogon"],
+        "idp_discovery",
+        {"url": CILOGON_IDP_LIST_URL, "format": "cilogon-json"},
+    )
+    # replace the existing CILogon options: they don't set `upstream_idps`
+    other_login_options = [
+        option for option in config["LOGIN_OPTIONS"] if option["idp"] != "cilogon"
+    ]
+    monkeypatch.setitem(
+        config,
+        "LOGIN_OPTIONS",
+        other_login_options
+        + [
+            {
+                "name": "CILogon Login all providers",
+                "idp": "cilogon",
+                "upstream_idps": "*",
+            },
+            {
+                "name": "CILogon Login some providers",
+                "idp": "cilogon",
+                "upstream_idps": [
+                    "urn:mace:incommon:uchicago.edu",
+                    "http://google.com/accounts/o8/id",
+                ],
+            },
+        ],
+    )
+    UPSTREAM_IDP_CACHE.delete(CILOGON_CACHE_KEY)
+    yield
+    UPSTREAM_IDP_CACHE.delete(CILOGON_CACHE_KEY)
+
+
+def test_get_all_upstream_idps_cilogon_format(get_all_upstream_idps_data_patcher):
+    """
+    Check that `get_all_upstream_idps` parses the CILogon IdP list: entries without
+    `EntityID` are skipped, and the name falls back to OrganizationName.
+    """
+    res = get_all_upstream_idps("cilogon", CILOGON_IDP_LIST_URL, "cilogon-json")
+    assert res == [
+        {"idp": "urn:mace:incommon:uchicago.edu", "name": "University of Chicago"},
+        {"idp": "urn:mace:incommon:osu.edu", "name": "Ohio State University"},
+        {"idp": "http://google.com/accounts/o8/id", "name": "Google"},
+        {"idp": "https://idp.example.org/no-display-name", "name": "Example Org"},
+    ]
+
+
+def _get_login_provider_urls(client, provider_name):
+    r = client.get("/login")
+    assert r.status_code == 200, r.data
+    provider = next(
+        (p for p in r.json["providers"] if p["name"] == provider_name), None
+    )
+    assert provider, f'Login option "{provider_name}" not in /login response'
+    return provider["urls"]
+
+
+@pytest.mark.parametrize(
+    "target_provider, hide_idps, expected_names",
+    [
+        (
+            "CILogon Login all providers",
+            [],
+            [
+                "University of Chicago",
+                "Ohio State University",
+                "Google",
+                "Example Org",
+            ],
+        ),
+        (
+            "CILogon Login all providers",
+            ["urn:mace:incommon:osu.edu", "http://google.com/accounts/o8/id"],
+            ["University of Chicago", "Example Org"],
+        ),
+        (
+            "CILogon Login some providers",
+            ["http://google.com/accounts/o8/id"],
+            ["University of Chicago"],
+        ),
+        (
+            "CILogon Login some providers",
+            ["urn:mace:incommon:osu.edu"],  # not in this option's upstream_idps
+            ["University of Chicago", "Google"],
+        ),
+    ],
+)
+def test_cilogon_idp_discovery_logins(
+    app,
+    client,
+    monkeypatch,
+    cilogon_idp_discovery,
+    target_provider,
+    hide_idps,
+    expected_names,
+):
+    """
+    With CILogon IdP discovery configured, `/login` returns one URL per CILogon
+    upstream IdP, excluding the IdPs in HIDE_IDPS, and each URL matches the
+    `/login/cilogon` route with an `idp` query parameter.
+    """
+    monkeypatch.setitem(config, "HIDE_IDPS", hide_idps)
+
+    urls = _get_login_provider_urls(client, target_provider)
+
+    assert sorted(u["name"] for u in urls) == sorted(expected_names)
+    login_url = config["BASE_URL"].rstrip("/") + "/login/cilogon"
+    for url_info in urls:
+        assert url_info["url"].startswith(login_url + "?idp=")
+        assert not any(
+            urlencode({"idp": hidden}) in url_info["url"] for hidden in hide_idps
+        )
+    app_routes = [url_map_rule.rule for url_map_rule in app.url_map._rules]
+    assert "/login/cilogon" in app_routes

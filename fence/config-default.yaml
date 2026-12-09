@@ -305,8 +305,18 @@ OPENID_CONNECT:
     # sure to include the FULL url for this deployment, including the https:// scheme
     # and server FQDN.
     redirect_url: '{{BASE_URL}}/login/cilogon/login/'
+    # Add 'org.cilogon.userinfo' to the scope so CILogon returns the 'idp' claim (the
+    # EntityID of the IdP the user logged in with). It is required to enforce HIDE_IDPS
+    # at login; your CILogon client registration must allow this scope.
     scope: 'openid email profile'
     user_id_field: ''  # optional (default "sub"); claims field to get the user_id from
+    # Optional: list the IdPs available through CILogon, so that `/login` returns one URL
+    # per upstream IdP (filtered by HIDE_IDPS) and the frontend can show a dropdown.
+    # When this is set, the CILogon option in LOGIN_OPTIONS must set `upstream_idps`
+    # ("*" or a list of CILogon EntityIDs).
+    # idp_discovery:
+    #   url: 'https://cilogon.org/idplist/'
+    #   format: 'cilogon-json'
     # if mock is true, will fake a successful login response for login
     # WARNING: DO NOT ENABLE IN PRODUCTION (for testing purposes only)
     mock: false
@@ -430,6 +440,8 @@ LOGIN_OPTIONS: [] # !!! remove the empty list to enable login options!
   #   upstream_idps: [orcid]
   # - name: 'CILogon Login'
   #   idp: cilogon
+  #   # only if `OPENID_CONNECT.cilogon.idp_discovery` is configured:
+  #   upstream_idps: '*'
   # - name: 'InCommon Login'
   #   idp: fence
   #   upstream_idps: [shibboleth]
@@ -648,7 +660,10 @@ SHIBBOLETH_HEADER: 'persistent_id'
 SSO_URL: 'https://auth.nih.gov/affwebservices/public/saml2sso?SPID={{BASE_URL}}/shibboleth&RelayState='
 ITRUST_GLOBAL_LOGOUT: 'https://auth.nih.gov/siteminderagent/smlogout.asp?mode=nih&AppReturnUrl='
 
-# Setting the HIDE_IDPS list will hide items from the InCommons drop down list
+# Setting the HIDE_IDPS list will hide items from the InCommons drop down list, and
+# from the CILogon drop down list when `OPENID_CONNECT.cilogon.idp_discovery` is set.
+# Values are IdP entityIDs (for CILogon, the "EntityID" from https://cilogon.org/idplist/).
+# Logins through a hidden CILogon IdP are also rejected by Fence.
 # eg, HIDE_IDPS = ["https://idp.uca.fr/idp/shibboleth", "urn:mace:incommon:osu.edu"]
 HIDE_IDPS: []
 

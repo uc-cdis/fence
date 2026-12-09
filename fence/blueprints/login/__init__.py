@@ -551,6 +551,28 @@ def get_all_upstream_idps(idp_name: str, discovery_url: str, format: str) -> lis
                 }
             )
         return all_idps
+    elif format == "cilogon-json":
+        """
+        CILogon IdP list, e.g. https://cilogon.org/idplist/. Bare JSON array of:
+        {"EntityID": "...", "OrganizationName": "...", "DisplayName": "...", "RandS": bool}
+        `EntityID` is a SAML entityID or an OIDC issuer, and is the value CILogon accepts
+        as `idphint` and returns in the `idp` claim.
+        """
+        data = fetch_url_data(discovery_url, "json")
+        if not isinstance(data, list):
+            raise InternalError(
+                f"Unable to parse CILogon IdP list received from '{discovery_url}': expected a JSON array"
+            )
+        return [
+            {
+                "idp": entry["EntityID"],
+                "name": entry.get("DisplayName")
+                or entry.get("OrganizationName")
+                or entry["EntityID"],
+            }
+            for entry in data
+            if isinstance(entry, dict) and entry.get("EntityID")
+        ]
     else:
         raise InternalError(
             f"IdP 'OPENID_CONNECT.{idp_name}' misconfigured: idp_discovery.format '{format}' is not supported"

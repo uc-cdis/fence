@@ -1859,6 +1859,35 @@ def get_all_upstream_idps_data_patcher():
                 "r",
             ) as f:
                 return f.read()
+        elif "cilogon" in url:
+            # subset of the data from https://cilogon.org/idplist/
+            return [
+                {
+                    "EntityID": "urn:mace:incommon:uchicago.edu",
+                    "OrganizationName": "University of Chicago",
+                    "DisplayName": "University of Chicago",
+                    "RandS": True,
+                },
+                {
+                    "EntityID": "urn:mace:incommon:osu.edu",
+                    "OrganizationName": "Ohio State University",
+                    "DisplayName": "Ohio State University",
+                    "RandS": True,
+                },
+                {
+                    "EntityID": "http://google.com/accounts/o8/id",
+                    "OrganizationName": "Google",
+                    "DisplayName": "Google",
+                    "RandS": False,
+                },
+                {
+                    "EntityID": "https://idp.example.org/no-display-name",
+                    "OrganizationName": "Example Org",
+                    "DisplayName": "",
+                    "RandS": False,
+                },
+                {"OrganizationName": "Entry without EntityID"},
+            ]
         else:
             return f"Update get_all_upstream_idps_data_patcher() to handle URL '{url}'"
 

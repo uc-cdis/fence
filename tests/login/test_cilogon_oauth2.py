@@ -223,3 +223,131 @@ def test_cilogon_callback_username_field(
         callback = CilogonCallback()
 
     assert callback.username_field == expected_username_field
+
+
+@pytest.mark.parametrize(
+    "query_string, expected_extra_params",
+    [
+        ("", {}),
+        (
+            "idp=urn%3Amace%3Aincommon%3Auchicago.edu",
+            {"idphint": "urn:mace:incommon:uchicago.edu"},
+        ),
+    ],
+)
+def test_cilogon_get_auth_url_idphint(
+    app, cilogon_client, query_string, expected_extra_params
+):
+    """
+    Test that CilogonOauth2Client.get_auth_url forwards the `idp` query parameter
+    to CILogon as `idphint`, and stores it in the session.
+    """
+    import flask
+
+    cilogon_client.session = MagicMock()
+    cilogon_client.session.create_authorization_url.return_value = (
+        "https://mock-auth-url.com",
+        None,
+    )
+    with patch.object(
+        cilogon_client,
+        "get_value_from_discovery_doc",
+        return_value="https://cilogon.org/authorize",
+    ):
+        with app.test_request_context(f"/login/cilogon?{query_string}"):
+            auth_url = cilogon_client.get_auth_url()
+            session_upstream_idp = flask.session.get("upstream_idp")
+
+    assert auth_url == "https://mock-auth-url.com"
+    cilogon_client.session.create_authorization_url.assert_called_once_with(
+        "https://cilogon.org/authorize", prompt="login", **expected_extra_params
+    )
+    assert session_upstream_idp == expected_extra_params.get("idphint")
+
+
+@patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
+def test_get_auth_info_hidden_idp(
+    mock_get_jwt_claims_identity, app, monkeypatch, cilogon_client
+):
+    """
+    Test that get_auth_info rejects a login through an IdP listed in HIDE_IDPS,
+    based on the `idp` claim returned by CILogon.
+    """
+    from fence.config import config
+    from fence.errors import Forbidden
+
+    monkeypatch.setitem(config, "HIDE_IDPS", ["urn:mace:incommon:osu.edu"])
+    mock_get_jwt_claims_identity.return_value = (
+        {"sub": "mock_user_id", "idp": "urn:mace:incommon:osu.edu"},
+        "mock_refresh_token",
+        "mock_access_token",
+    )
+
+    with app.test_request_context("/login/cilogon/login"):
+        with pytest.raises(Forbidden):
+            cilogon_client.get_auth_info("mock_code")
+
+
+@patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
+def test_get_auth_info_allowed_idp(
+    mock_get_jwt_claims_identity, app, monkeypatch, cilogon_client
+):
+    """
+    Test that get_auth_info allows an IdP not listed in HIDE_IDPS, and stores the
+    IdP the user actually logged in with in the session.
+    """
+    import flask
+    from fence.config import config
+
+    monkeypatch.setitem(config, "HIDE_IDPS", ["urn:mace:incommon:osu.edu"])
+    mock_get_jwt_claims_identity.return_value = (
+        {"sub": "mock_user_id", "idp": "urn:mace:incommon:uchicago.edu"},
+        "mock_refresh_token",
+        "mock_access_token",
+    )
+
+    with app.test_request_context("/login/cilogon/login"):
+        auth_info = cilogon_client.get_auth_info("mock_code")
+        assert flask.session.get("upstream_idp") == "urn:mace:incommon:uchicago.edu"
+
+    assert auth_info == {"sub": "mock_user_id"}
+
+
+@patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
+def test_get_auth_info_missing_idp_claim_with_hide_idps(
+    mock_get_jwt_claims_identity, app, monkeypatch, cilogon_client
+):
+    """
+    Test that get_auth_info still logs the user in, with a warning, when HIDE_IDPS is
+    set but CILogon did not return the `idp` claim (no `org.cilogon.userinfo` scope).
+    """
+    from fence.config import config
+
+    monkeypatch.setitem(config, "HIDE_IDPS", ["urn:mace:incommon:osu.edu"])
+    mock_get_jwt_claims_identity.return_value = (
+        {"sub": "mock_user_id"},
+        "mock_refresh_token",
+        "mock_access_token",
+    )
+
+    with app.test_request_context("/login/cilogon/login"):
+        auth_info = cilogon_client.get_auth_info("mock_code")
+
+    assert auth_info == {"sub": "mock_user_id"}
+    cilogon_client.logger.warning.assert_called_once()
+
+
+def test_cilogon_login_hidden_idp_forbidden(app, client, monkeypatch):
+    """
+    Test that the CILogon login endpoint rejects an `idp` listed in HIDE_IDPS,
+    even when the login URL was built by hand.
+    """
+    from fence.config import config
+
+    monkeypatch.setitem(config, "HIDE_IDPS", ["urn:mace:incommon:osu.edu"])
+    monkeypatch.setattr(app, "cilogon_client", MagicMock(), raising=False)
+
+    r = client.get("/login/cilogon?idp=urn%3Amace%3Aincommon%3Aosu.edu")
+
+    assert r.status_code == 403, r.data
+    app.cilogon_client.get_auth_url.assert_not_called()
