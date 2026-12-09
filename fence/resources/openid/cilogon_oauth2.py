@@ -46,6 +46,8 @@ class CilogonOauth2Client(Oauth2ClientBase):
                 token_endpoint, jwks_endpoint, code
             )
 
+            self.logger.info("Claims from CILogon: {}".format(claims))
+
             if claims.get(user_id_field):
                 return {
                     user_id_field: claims[user_id_field],
