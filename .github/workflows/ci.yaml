@@ -35,7 +35,7 @@ jobs:
       )
     needs: Security
     # https://github.com/uc-cdis/.github/blob/master/.github/workflows/image_build_push_native.yaml
-    uses: uc-cdis/.github/.github/workflows/image_build_push_native.yaml@feat/images
+    uses: uc-cdis/.github/.github/workflows/image_build_push_native.yaml@master
     with:
       USE_ECR_ONLY: ${{ github.repository == 'uc-cdis/fence-private' }}
       OVERRIDE_REPO_NAME: fence
