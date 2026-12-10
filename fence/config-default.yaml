@@ -35,7 +35,9 @@ EXTRA_ALLOWED_SCOPES: []
 
 # Adds extra claims to ID tokens when a matching scope is requested.
 # Each key is both the scope name and the claim name added to the token.
-# base_url_env: environment variable holding the base URL prefix.
+# base_url: literal base URL prefix. Takes precedence over base_url_env.
+# base_url_env: environment variable holding the base URL prefix; used only
+#   when base_url is not set.
 # user_tag: user tag key whose value is appended to the base URL.
 # The claim is set to "{base_url}/{tag_value}" when scope is present and the
 # user has the named tag. Leave empty ({}) to disable.
@@ -43,7 +45,7 @@ EXTRA_ALLOWED_SCOPES: []
 # Example (SMART on FHIR fhirUser claim):
 #   SCOPE_EXTRA_CLAIMS:
 #     fhirUser:
-#       base_url_env: MY_FHIR_BASE_URL
+#       base_url: https://example.org/fhir
 #       user_tag: fhir_user_id
 SCOPE_EXTRA_CLAIMS: {}
 # postgres db to connect to

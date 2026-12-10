@@ -581,7 +581,10 @@ def generate_id_token(
         for claim_name, claim_cfg in config.get("SCOPE_EXTRA_CLAIMS", {}).items():
             if claim_name not in (scopes or []):
                 continue
-            base_url = os.environ.get(claim_cfg.get("base_url_env", ""), "").rstrip("/")
+            base_url = (
+                claim_cfg.get("base_url")
+                or os.environ.get(claim_cfg.get("base_url_env", ""), "")
+            ).rstrip("/")
             tag_value = claims["context"]["user"]["tags"].get(
                 claim_cfg.get("user_tag", "")
             )
