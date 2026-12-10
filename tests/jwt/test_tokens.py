@@ -6,7 +6,11 @@ import jwt
 from tests.utils import iat_and_exp
 
 from fence.config import config
-from fence.jwt.token import generate_signed_access_token, generate_signed_session_token
+from fence.jwt.token import (
+    generate_id_token,
+    generate_signed_access_token,
+    generate_signed_session_token,
+)
 from fence.jwt.errors import JWTSizeError
 
 
@@ -199,3 +203,79 @@ class TestScopeExtraClaimsAccessToken:
             result.token, options={"verify_signature": False}, algorithms=["RS256"]
         )
         assert "fhirUser" not in payload
+
+
+class TestScopeExtraClaimsIdTokenFhirUser:
+    class _FakeTag:
+        def __init__(self, key, value):
+            self.key = key
+            self.value = value
+
+    class _FakeUser:
+        id = 42
+        username = "test"
+        is_admin = False
+        email = None
+        display_name = None
+        phone_number = None
+        google_proxy_group_id = None
+        tags = []
+
+    def _id_token_payload(self, kid, key, tags):
+        user = self._FakeUser()
+        user.tags = [self._FakeTag(k, v) for k, v in tags.items()]
+        token = generate_id_token(
+            user,
+            3600,
+            "client",
+            scopes=["openid", "fhirUser"],
+            include_project_access=False,
+        )
+        return token
+
+    def _cfg(self, **entry):
+        return {"fhirUser": {"user_tag": "fhir_user_id", **entry}}
+
+    def test_literal_base_url(self, app, kid, rsa_private_key, monkeypatch):
+        monkeypatch.setitem(
+            config, "SCOPE_EXTRA_CLAIMS", self._cfg(base_url="https://x.org/fhir/")
+        )
+        claims = self._id_token_payload(
+            kid, rsa_private_key, {"fhir_user_id": "Patient/1"}
+        )
+        assert claims["fhirUser"] == "https://x.org/fhir/Patient/1"
+
+    def test_base_url_env_still_works(self, app, kid, rsa_private_key, monkeypatch):
+        monkeypatch.setenv("TEST_FHIR_BASE_URL", "https://env.org/fhir")
+        monkeypatch.setitem(
+            config, "SCOPE_EXTRA_CLAIMS", self._cfg(base_url_env="TEST_FHIR_BASE_URL")
+        )
+        claims = self._id_token_payload(
+            kid, rsa_private_key, {"fhir_user_id": "Patient/1"}
+        )
+        assert claims["fhirUser"] == "https://env.org/fhir/Patient/1"
+
+    def test_literal_base_url_takes_precedence_over_env(
+        self, app, kid, rsa_private_key, monkeypatch
+    ):
+        monkeypatch.setenv("TEST_FHIR_BASE_URL", "https://env.org/fhir")
+        monkeypatch.setitem(
+            config,
+            "SCOPE_EXTRA_CLAIMS",
+            self._cfg(
+                base_url="https://lit.org/fhir", base_url_env="TEST_FHIR_BASE_URL"
+            ),
+        )
+        claims = self._id_token_payload(
+            kid, rsa_private_key, {"fhir_user_id": "Patient/1"}
+        )
+        assert claims["fhirUser"] == "https://lit.org/fhir/Patient/1"
+
+    def test_claim_absent_without_any_base_url(
+        self, app, kid, rsa_private_key, monkeypatch
+    ):
+        monkeypatch.setitem(config, "SCOPE_EXTRA_CLAIMS", self._cfg())
+        claims = self._id_token_payload(
+            kid, rsa_private_key, {"fhir_user_id": "Patient/1"}
+        )
+        assert "fhirUser" not in claims
