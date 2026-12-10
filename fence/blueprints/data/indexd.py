@@ -171,10 +171,10 @@ def get_signed_url_for_file(
     # a single user from the list was authorized so update the audit log to reflect that
     # users info
     if authorized_user_from_passport:
-        flask.g.audit_data = {
-            "username": authorized_user_from_passport.username,
-            "sub": authorized_user_from_passport.id,
-        }
+        flask.g.audit_data.update(
+            username=authorized_user_from_passport.username,
+            sub=authorized_user_from_passport.id,
+        )
     _log_signed_url_data_info(
         indexed_file=indexed_file,
         user_sub=flask.g.audit_data.get("sub", ""),
