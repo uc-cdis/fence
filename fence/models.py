@@ -297,6 +297,12 @@ class Client(Base, OAuth2ClientMixin):
                 "token_endpoint_auth_method"
             )
 
+        # public keys for private_key_jwt client authentication (SMART Backend Services)
+        if kwargs.get("jwks") is not None:
+            client_metadata["jwks"] = kwargs.pop("jwks")
+        else:
+            kwargs.pop("jwks", None)
+
         # Do this if expires_in is specified or expires_at is not supplied
         if expires_in != 0 or ("expires_at" not in kwargs):
             expires_at = get_client_expires_at(
