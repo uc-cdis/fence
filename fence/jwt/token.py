@@ -1,4 +1,3 @@
-import os
 import time
 import uuid
 from enum import Enum
@@ -9,7 +8,6 @@ from authlib.oidc.core.util import create_half_hash
 
 from cdislogging import get_logger
 import jwt
-from sqlalchemy.orm.exc import DetachedInstanceError
 
 from fence.auth import GEN3_AUDIENCE
 from fence.jwt import keys
@@ -29,11 +27,6 @@ SCOPE_DESCRIPTION = {
     "google_service_account": "Allow registration of external Google service accounts to access data.",
     "admin": "View and update user authorizations.",
     "ga4gh_passport_v1": "Retrieve GA4GH Passports and Visas",
-    # SMART on FHIR scopes (SMART App Launch 2.0)
-    "fhirUser": "Know your FHIR user identity.",
-    "launch": "Launch this app in the context of an EHR session.",
-    "launch/patient": "Access this app in the context of a specific patient.",
-    "offline_access": "Allow this app to access data on your behalf even when you are not logged in.",
 }
 
 
@@ -196,10 +189,9 @@ def generate_signed_session_token(kid, private_key, expires_in, context=None):
     token = jwt.encode(claims, private_key, headers=headers, algorithm="RS256")
     token = to_unicode(token, "UTF-8")
 
-    # Browser may clip cookies larger than 4096 bytes; allow up to 8192
-    # to accommodate long OAuth2 redirect URLs with many FHIR scopes
-    if len(token) > 8192:
-        raise JWTSizeError("JWT exceeded 8192 bytes")
+    # Browser may clip cookies larger than 4096 bytes
+    if len(token) > 4096:
+        raise JWTSizeError("JWT exceeded 4096 bytes")
 
     return JWTResult(token=token, kid=kid, claims=claims)
 
@@ -451,28 +443,6 @@ def generate_signed_access_token(
     if task_token_type:
         claims["context"]["task_token_type"] = task_token_type
 
-    try:
-        user_tags = (
-            {tag.key: tag.value for tag in user.tags} if user and user.tags else {}
-        )
-    except DetachedInstanceError:
-        user_tags = {}
-    if user_tags:
-        for scope_name, claim_cfg in config.get("SCOPE_EXTRA_CLAIMS", {}).items():
-            if scope_name not in (scopes or []):
-                continue
-            claim_path = claim_cfg.get("claim")
-            if not claim_path:
-                continue
-            tag_value = user_tags.get(claim_cfg.get("user_tag", ""))
-            if not tag_value:
-                continue
-            parts = claim_path.split(".", 1)
-            if len(parts) == 2 and isinstance(claims.get(parts[0]), dict):
-                claims[parts[0]][parts[1]] = tag_value
-            else:
-                claims[claim_path] = tag_value
-
     logger.info(
         "issuing JWT access token with id [{}] to user sub [{}] and client id [{}]".format(
             jti, sub, client_id
@@ -572,24 +542,8 @@ def generate_id_token(
         aud.append(GEN3_AUDIENCE)
     claims["aud"] = aud
 
-    try:
-        id_token_tags = {tag.key: tag.value for tag in user.tags} if user.tags else {}
-    except DetachedInstanceError:
-        id_token_tags = {}
-    if id_token_tags:
-        claims["context"]["user"]["tags"] = id_token_tags
-        for claim_name, claim_cfg in config.get("SCOPE_EXTRA_CLAIMS", {}).items():
-            if claim_name not in (scopes or []):
-                continue
-            base_url = (
-                claim_cfg.get("base_url")
-                or os.environ.get(claim_cfg.get("base_url_env", ""), "")
-            ).rstrip("/")
-            tag_value = claims["context"]["user"]["tags"].get(
-                claim_cfg.get("user_tag", "")
-            )
-            if base_url and tag_value:
-                claims[claim_name] = f"{base_url}/{tag_value}"
+    if user.tags:
+        claims["context"]["user"]["tags"] = {tag.key: tag.value for tag in user.tags}
 
     linked_google_email = kwargs.get("linked_google_email")
     linked_google_account_exp = kwargs.get("linked_google_account_exp")

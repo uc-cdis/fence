@@ -26,7 +26,6 @@ from fence.scripting.fence_create import (
     link_external_bucket,
     link_bucket_to_project,
     modify_client_action,
-    load_jwks_file,
     notify_problem_users,
     remove_expired_google_accounts_from_proxy_groups,
     remove_expired_google_service_account_keys,
@@ -108,12 +107,6 @@ def parse_arguments():
     client_create.add_argument(
         "--expires-in", help="days until this client expires", required=False
     )
-    client_create.add_argument(
-        "--jwks-file",
-        help="path to a JSON file with the client's PUBLIC keys (a JWKS), enabling "
-        "private_key_jwt authentication (SMART Backend Services). Confidential clients only.",
-        required=False,
-    )
 
     client_modify = subparsers.add_parser("client-modify")
     client_modify.add_argument("--client", required=True)
@@ -121,12 +114,6 @@ def parse_arguments():
     client_modify.add_argument("--name", required=False)
     client_modify.add_argument("--description", required=False)
     client_modify.add_argument("--allowed-scopes", required=False, nargs="+")
-    client_modify.add_argument(
-        "--jwks-file",
-        help="path to a JSON file with the client's PUBLIC keys (a JWKS); replaces the "
-        "currently registered keys",
-        required=False,
-    )
     client_modify.add_argument(
         "--append",
         help="append either new allowed scopes or urls instead of replacing",
@@ -459,7 +446,6 @@ def main():
             policies=args.policies,
             allowed_scopes=args.allowed_scopes,
             expires_in=args.expires_in,
-            jwks=load_jwks_file(args.jwks_file) if args.jwks_file else None,
         )
     elif args.action == "client-modify":
         modify_client_action(
@@ -476,7 +462,6 @@ def main():
             allowed_scopes=args.allowed_scopes,
             append=args.append,
             expires_in=args.expires_in,
-            jwks=load_jwks_file(args.jwks_file) if args.jwks_file else None,
         )
     elif args.action == "client-delete":
         delete_client_action(DB, args.client)

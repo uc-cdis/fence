@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta
-import json
 import time
 import mock
 
@@ -48,7 +47,6 @@ from fence.scripting.fence_create import (
     _verify_google_service_account_member,
     list_client_action,
     modify_client_action,
-    load_jwks_file,
     create_projects,
     create_group,
     cleanup_expired_ga4gh_information,
@@ -93,19 +91,17 @@ def create_client_action_wrapper(
     are created in the database by create_client_action.
     """
     db = db or config["DB"]
-    try:
-        create_client_action(
-            db,
-            client=client_name,
-            username=username,
-            urls=urls,
-            grant_types=grant_types,
-            expires_in=expires_in,
-            **kwargs,
-        )
-        to_test()
-    finally:
-        delete_client_if_exists(db, client_name, username)
+    create_client_action(
+        db,
+        client=client_name,
+        username=username,
+        urls=urls,
+        grant_types=grant_types,
+        expires_in=expires_in,
+        **kwargs,
+    )
+    to_test()
+    delete_client_if_exists(db, client_name, username)
 
 
 def test_create_client_inits_default_allowed_scopes(db_session):
@@ -223,113 +219,6 @@ def test_create_client_with_client_credentials(db_session):
         urls=None,
         grant_types=grant_types,
     )
-
-
-PUBLIC_JWKS = {"keys": [{"kty": "RSA", "kid": "k1", "n": "abc", "e": "AQAB"}]}
-
-
-def test_create_client_with_jwks_registers_public_keys(db_session):
-    """A client created with a JWKS stores it so private_key_jwt can verify against it."""
-    client_name = "client_with_jwks"
-
-    def to_test():
-        saved = db_session.query(Client).filter_by(name=client_name).first()
-        assert saved.jwks == PUBLIC_JWKS
-        assert saved.client_metadata["token_endpoint_auth_method"] == "private_key_jwt"
-
-    create_client_action_wrapper(
-        to_test,
-        client_name=client_name,
-        username=None,
-        urls=None,
-        grant_types=["client_credentials"],
-        jwks=PUBLIC_JWKS,
-    )
-
-
-def test_create_client_without_jwks_has_none_registered(db_session):
-    client_name = "client_without_jwks"
-
-    def to_test():
-        saved = db_session.query(Client).filter_by(name=client_name).first()
-        assert not saved.jwks
-
-    create_client_action_wrapper(
-        to_test,
-        client_name=client_name,
-        username=None,
-        urls=None,
-        grant_types=["client_credentials"],
-    )
-
-
-def test_create_public_client_with_jwks_is_rejected(db_session):
-    with pytest.raises(ValueError, match="confidential"):
-        create_client_action(
-            config["DB"],
-            client="public_with_jwks",
-            username="exampleuser",
-            urls=["https://webapp.example/fence"],
-            grant_types=["authorization_code"],
-            confidential=False,
-            jwks=PUBLIC_JWKS,
-        )
-    assert db_session.query(Client).filter_by(name="public_with_jwks").first() is None
-
-
-def test_modify_client_replaces_jwks(db_session):
-    client_name = "client_modify_jwks"
-    new_jwks = {"keys": [{"kty": "RSA", "kid": "k2", "n": "def", "e": "AQAB"}]}
-
-    try:
-        create_client_action(
-            config["DB"],
-            client=client_name,
-            username=None,
-            urls=None,
-            grant_types=["client_credentials"],
-            jwks=PUBLIC_JWKS,
-        )
-        modify_client_action(config["DB"], client=client_name, jwks=new_jwks)
-        db_session.expire_all()
-        saved = db_session.query(Client).filter_by(name=client_name).first()
-        assert saved.jwks == new_jwks
-    finally:
-        # End the fixture's open transaction so the cleanup DELETE cannot wait on it.
-        db_session.rollback()
-        delete_client_if_exists(config["DB"], client_name)
-
-
-def _write_json(tmp_path, content):
-    path = tmp_path / "jwks.json"
-    path.write_text(content if isinstance(content, str) else json.dumps(content))
-    return str(path)
-
-
-def test_load_jwks_file_accepts_public_keys(tmp_path):
-    assert load_jwks_file(_write_json(tmp_path, PUBLIC_JWKS)) == PUBLIC_JWKS
-
-
-@pytest.mark.parametrize("member", ["d", "p", "q", "dp", "dq", "qi", "k"])
-def test_load_jwks_file_rejects_private_key_material(tmp_path, member):
-    jwks = {"keys": [{"kty": "RSA", "kid": "k1", "n": "abc", "e": "AQAB", member: "x"}]}
-    with pytest.raises(ValueError, match="private"):
-        load_jwks_file(_write_json(tmp_path, jwks))
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        "not json",
-        "[]",
-        '{"keys": []}',
-        '{"keys": "x"}',
-        '{"keys": [{"kid": "no-kty"}]}',
-    ],
-)
-def test_load_jwks_file_rejects_malformed_files(tmp_path, content):
-    with pytest.raises(ValueError):
-        load_jwks_file(_write_json(tmp_path, content))
 
 
 @pytest.mark.parametrize("expires_in", [None, 0, 1000, 0.5, -10, "not-valid"])

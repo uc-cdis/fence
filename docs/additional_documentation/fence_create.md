@@ -57,21 +57,6 @@ NOTE: In Gen3, you can grant specific access to a client the same way you would 
 
 NOTE: Client credentials tokens are not linked to a user (the claims contain no `sub` or `context.user.name` like other tokens). Some Gen3 endpoints that assume the token is linked to a user, or whose logic require there being a user, do not support them. For an example of how to adapt an endpoint to support client credentials tokens, see [here](https://github.com/uc-cdis/requestor/commit/a5078fae27fa258ac78045cf2bb89cb2104f53cf). For an example of how to explicitly reject client credentials tokens, see [here](https://github.com/uc-cdis/requestor/commit/0f4974c25343d2185c7cdb48dcdeb58f97800672).
 
-#### SMART Backend Services (`private_key_jwt`)
-
-A client credentials client can authenticate with a signed JWT instead of a shared secret (SMART Backend Services). Register the client's **public** keys as a JWKS file:
-
-```bash
-fence-create client-create --client CLIENT_NAME --grant-types client_credentials \
-  --allowed-scopes system/Patient.rs system/Observation.rs --jwks-file public_jwks.json
-# or, for an existing client (replaces the registered keys):
-fence-create client-modify --client CLIENT_NAME --jwks-file public_jwks.json
-```
-
-`--jwks-file` is rejected if any key contains private key material. The client then sends a `client_assertion` (an RS256 JWT with `iss` = `sub` = its client ID, `aud` = `https://FENCE_URL/oauth2/token`, and a short `exp`) with `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`. JWT IDs (`jti`) are not checked for replay, so keep assertion lifetimes short.
-
-Requested scopes must be among the client's registered allowed scopes. Backend Services clients typically request only `system/` scopes; Fence adds `openid` to the issued token because Gen3 services such as Arborist reject access tokens without it.
-
 ### Modify OAuth Client
 
 ```bash
