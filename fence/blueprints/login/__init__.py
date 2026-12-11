@@ -144,7 +144,7 @@ def get_provider_info(login_details):
         "secondary": login_details.get("secondary", False),
     }
 
-    hide_idps_list = config.get("HIDE_IDPS", [])
+    hide_idps_list = config.get("HIDE_IDPS") or []
 
     # [Backwards compatibility for Fence multi-tenant login / Shibboleth legacy configuration]
     # fall back to `fence_idp` if `upstream_idps` is not specified
@@ -232,6 +232,12 @@ def get_provider_info(login_details):
     elif isinstance(requested_upstream_idps, list) and len(requested_upstream_idps):
         upstream_idps = []
         for requested_upstream_idp in set(requested_upstream_idps):
+            # an IdP that is both requested and hidden is excluded, not an error
+            if requested_upstream_idp in hide_idps_list:
+                logger.warning(
+                    f'Login option "{login_details["name"]}": IdP "{requested_upstream_idp}" has been excluded because it exists in HIDE_IDPS'
+                )
+                continue
             # ensure the requested IdP exists in the list of discovered upstream IdPs
             existing_upstream_idp = next(
                 (
@@ -242,6 +248,13 @@ def get_provider_info(login_details):
                 None,
             )
             if not existing_upstream_idp:
+                # the CILogon IdP list is external and can change, so an IdP missing
+                # from it must not break `/login` for all the login options
+                if login_details["idp"] == CILOGON_IDP_NAME:
+                    logger.warning(
+                        f'Login option "{login_details["name"]}": IdP "{requested_upstream_idp}" has been excluded because it does not exist in the CILogon IdP list'
+                    )
+                    continue
                 raise InternalError(
                     'IdP "{}": requested upstream_idp/shib_idp "{}" does not exist'.format(
                         login_details["name"], requested_upstream_idp

@@ -391,3 +391,88 @@ def test_cilogon_idp_discovery_is_not_configurable(
     ) == sorted(
         ["University of Chicago", "Ohio State University", "Google", "Example Org"]
     )
+
+
+def test_cilogon_upstream_idp_in_hide_idps_is_excluded(
+    client, monkeypatch, cilogon_idp_discovery
+):
+    """
+    An IdP that is both in a login option's `upstream_idps` and in HIDE_IDPS is
+    excluded with a warning instead of raising an error, even if it is not in the
+    discovered IdP list.
+    """
+    from unittest.mock import MagicMock
+
+    import fence.blueprints.login
+
+    not_discovered_idp = "https://idp.example.org/not-in-cilogon-list"
+    monkeypatch.setitem(
+        config,
+        "HIDE_IDPS",
+        ["http://google.com/accounts/o8/id", not_discovered_idp],
+    )
+    some_providers = next(
+        option
+        for option in config["LOGIN_OPTIONS"]
+        if option["name"] == "CILogon Login some providers"
+    )
+    monkeypatch.setitem(
+        some_providers,
+        "upstream_idps",
+        some_providers["upstream_idps"] + [not_discovered_idp],
+    )
+    mock_logger = MagicMock()
+    monkeypatch.setattr(fence.blueprints.login, "logger", mock_logger)
+
+    urls = _get_login_provider_urls(client, "CILogon Login some providers")
+
+    assert [u["name"] for u in urls] == ["University of Chicago"]
+    warnings = [call.args[0] for call in mock_logger.warning.call_args_list]
+    for hidden in ["http://google.com/accounts/o8/id", not_discovered_idp]:
+        assert any(
+            f'"CILogon Login some providers": IdP "{hidden}" has been excluded' in w
+            for w in warnings
+        ), warnings
+
+
+def test_cilogon_upstream_idp_not_in_idp_list_is_excluded(
+    client, monkeypatch, cilogon_idp_discovery
+):
+    """
+    A CILogon `upstream_idps` value that is not in the CILogon IdP list is excluded
+    with a warning instead of raising an error, and `/login` still lists the other
+    login options.
+    """
+    from unittest.mock import MagicMock
+
+    import fence.blueprints.login
+
+    unknown_idp = "https://idp.example.org/not-in-cilogon-list"
+    monkeypatch.setitem(config, "HIDE_IDPS", [])
+    some_providers = next(
+        option
+        for option in config["LOGIN_OPTIONS"]
+        if option["name"] == "CILogon Login some providers"
+    )
+    monkeypatch.setitem(
+        some_providers,
+        "upstream_idps",
+        some_providers["upstream_idps"] + [unknown_idp],
+    )
+    mock_logger = MagicMock()
+    monkeypatch.setattr(fence.blueprints.login, "logger", mock_logger)
+
+    r = client.get("/login")
+    assert r.status_code == 200, r.data
+    provider_names = [p["name"] for p in r.json["providers"]]
+    assert "CILogon Login all providers" in provider_names
+
+    urls = _get_login_provider_urls(client, "CILogon Login some providers")
+    assert sorted(u["name"] for u in urls) == ["Google", "University of Chicago"]
+    assert not any(urlencode({"idp": unknown_idp}) in u["url"] for u in urls)
+    warnings = [call.args[0] for call in mock_logger.warning.call_args_list]
+    assert any(
+        f'IdP "{unknown_idp}" has been excluded because it does not exist in the CILogon IdP list'
+        in w
+        for w in warnings
+    ), warnings
