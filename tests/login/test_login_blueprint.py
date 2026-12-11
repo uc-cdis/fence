@@ -229,16 +229,10 @@ CILOGON_CACHE_KEY = "all_cilogon_upstream_idps"
 @pytest.fixture(scope="function")
 def cilogon_idp_discovery(monkeypatch, get_all_upstream_idps_data_patcher):
     """
-    Enable CILogon IdP discovery and add CILogon login options that use it.
-    Not set in `test-fence-config.yaml` because the default "CILogon Login" option
-    does not set `upstream_idps`, which is required when `idp_discovery` is set.
+    Add CILogon login options that set `upstream_idps`, which enables the
+    CILogon IdP discovery. The default "CILogon Login" option from
+    `test-fence-config.yaml` is kept: it does not set `upstream_idps`.
     """
-    monkeypatch.setitem(
-        config["OPENID_CONNECT"]["cilogon"],
-        "idp_discovery",
-        {"url": CILOGON_IDP_LIST_URL, "format": "cilogon-json"},
-    )
-    # replace the existing CILogon options: they don't set `upstream_idps`
     other_login_options = [
         option for option in config["LOGIN_OPTIONS"] if option["idp"] != "cilogon"
     ]
@@ -247,6 +241,7 @@ def cilogon_idp_discovery(monkeypatch, get_all_upstream_idps_data_patcher):
         "LOGIN_OPTIONS",
         other_login_options
         + [
+            {"name": "CILogon Login", "idp": "cilogon"},
             {
                 "name": "CILogon Login all providers",
                 "idp": "cilogon",
@@ -319,6 +314,12 @@ def _get_login_provider_urls(client, provider_name):
             ["urn:mace:incommon:osu.edu"],  # not in this option's upstream_idps
             ["University of Chicago", "Google"],
         ),
+        (
+            # no `upstream_idps` but HIDE_IDPS is set: all the non-hidden IdPs
+            "CILogon Login",
+            ["urn:mace:incommon:osu.edu"],
+            ["University of Chicago", "Google", "Example Org"],
+        ),
     ],
 )
 def test_cilogon_idp_discovery_logins(
@@ -348,3 +349,45 @@ def test_cilogon_idp_discovery_logins(
         )
     app_routes = [url_map_rule.rule for url_map_rule in app.url_map._rules]
     assert "/login/cilogon" in app_routes
+
+
+def test_cilogon_login_without_upstream_idps_or_hide_idps(
+    client, monkeypatch, cilogon_idp_discovery
+):
+    """
+    Without `upstream_idps` and HIDE_IDPS, the CILogon option is a plain CILogon login:
+    a single URL without `idp`, and the CILogon IdP list is not fetched.
+    """
+    monkeypatch.setitem(config, "HIDE_IDPS", [])
+
+    urls = _get_login_provider_urls(client, "CILogon Login")
+
+    login_url = config["BASE_URL"].rstrip("/") + "/login/cilogon"
+    assert urls == [{"name": "CILogon Login", "url": login_url}]
+    assert not UPSTREAM_IDP_CACHE.has(CILOGON_CACHE_KEY)
+
+
+def test_cilogon_idp_discovery_is_not_configurable(
+    client, monkeypatch, cilogon_idp_discovery
+):
+    """
+    `OPENID_CONNECT.cilogon.idp_discovery` is ignored: it does not enable IdP
+    discovery for the plain CILogon option, nor change the IdP list URL.
+    """
+    monkeypatch.setitem(config, "HIDE_IDPS", [])
+    monkeypatch.setitem(
+        config["OPENID_CONNECT"]["cilogon"],
+        "idp_discovery",
+        {"url": "https://generic_mdq_discovery/get-all-idps", "format": "xml-mdq-v1.0"},
+    )
+
+    login_url = config["BASE_URL"].rstrip("/") + "/login/cilogon"
+    assert _get_login_provider_urls(client, "CILogon Login") == [
+        {"name": "CILogon Login", "url": login_url}
+    ]
+    assert sorted(
+        u["name"]
+        for u in _get_login_provider_urls(client, "CILogon Login all providers")
+    ) == sorted(
+        ["University of Chicago", "Ohio State University", "Google", "Example Org"]
+    )

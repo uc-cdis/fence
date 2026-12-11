@@ -386,7 +386,7 @@ SSO_URL: 'https://auth.nih.gov/affwebservices/public/saml2sso?SPID={{BASE_URL}}/
 ITRUST_GLOBAL_LOGOUT: 'https://auth.nih.gov/siteminderagent/smlogout.asp?mode=nih&AppReturnUrl='
 
 # The following IdPs will be hidden from the InCommons drop down list
-# Values are IdP entityIDs; also applies to CILogon when `OPENID_CONNECT.cilogon.idp_discovery` is set
+# Values are IdP entityIDs; also applies to CILogon
 # eg, HIDE_IDPS = ["urn:mace:incommon:osu.edu"]
 HIDE_IDPS: []
 
