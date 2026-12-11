@@ -254,7 +254,6 @@ def generate_token_response(
         "access_token": access_token,
         "refresh_token": refresh_token,
         "expires_in": expires_in,
-        "scope": " ".join(scope),
     }
 
 
@@ -283,12 +282,6 @@ def generate_client_response(client, expires_in=None, scope=None, **kwargs):
     if not isinstance(scope, list):
         scope = scope.split(" ")
 
-    # SMART Backend Services clients request only system/ scopes, but Gen3 services
-    # (Arborist) reject any access token whose scope lacks 'openid'. Add it so such
-    # tokens are usable; the response scope below reflects what the token carries.
-    if scope and "openid" not in scope:
-        scope = scope + ["openid"]
-
     access_token = generate_signed_access_token(
         kid=keypair.kid,
         private_key=keypair.private_key,
@@ -300,5 +293,4 @@ def generate_client_response(client, expires_in=None, scope=None, **kwargs):
         "token_type": "Bearer",
         "access_token": access_token,
         "expires_in": expires_in,
-        "scope": " ".join(scope),
     }

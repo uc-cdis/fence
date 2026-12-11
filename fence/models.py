@@ -297,12 +297,6 @@ class Client(Base, OAuth2ClientMixin):
                 "token_endpoint_auth_method"
             )
 
-        # public keys for private_key_jwt client authentication (SMART Backend Services)
-        if kwargs.get("jwks") is not None:
-            client_metadata["jwks"] = kwargs.pop("jwks")
-        else:
-            kwargs.pop("jwks", None)
-
         # Do this if expires_in is specified or expires_at is not supplied
         if expires_in != 0 or ("expires_at" not in kwargs):
             expires_at = get_client_expires_at(
@@ -359,14 +353,10 @@ class Client(Base, OAuth2ClientMixin):
     # Replaces Authlib method. Our logic does not actually look at token_auth_endpoint value
     def check_endpoint_auth_method(self, method, endpoint):
         """
-        Only basic auth and private_key_jwt are supported for confidential clients.
+        Only basic auth is supported. If anything else gets added, change this
         """
         if endpoint == "token":
-            protected_types = [
-                ClientAuthType.basic.value,
-                ClientAuthType.post.value,
-                "private_key_jwt",  # SMART Backend Services (CONF-0120)
-            ]
+            protected_types = [ClientAuthType.basic.value, ClientAuthType.post.value]
             return (self.is_confidential and method in protected_types) or (
                 not self.is_confidential and method == ClientAuthType.none.value
             )
@@ -400,9 +390,6 @@ class AuthorizationCode(Base, OAuth2AuthorizationCodeMixin):
     nonce = Column(String, nullable=True)
 
     refresh_token_expires_in = Column(Integer, nullable=True)
-
-    code_challenge = Column(String, nullable=True)
-    code_challenge_method = Column(String, nullable=True)
 
     _scope = Column(Text, default="")
 

@@ -72,17 +72,7 @@ class OIDCServer(AuthorizationServer):
         self.app = app
         self.generate_token = generate_token
         if getattr(self, "query_client"):
-            client_auth = ClientAuthentication(self.query_client)
-            # Methods added with register_client_auth_method (e.g. private_key_jwt in
-            # fence/oidc/server.py) were stored on the authlib-created instance, which
-            # this replaces. Carry them over, but keep the built-in methods as they are.
-            previous = getattr(self, "_client_auth", None)
-            if previous is not None:
-                for method, func in previous._methods.items():
-                    if method not in client_auth._methods:
-                        client_auth.register(method, func)
-            self._client_auth = client_auth
-            self.authenticate_client = client_auth
+            self.authenticate_client = ClientAuthentication(query_client)
 
     # 2023-09-29
     # Below code replaces authlib functions. It does the same thing as authlib 1.2.1 except it returns grant_scope from
