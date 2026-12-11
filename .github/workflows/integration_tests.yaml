@@ -8,6 +8,9 @@ jobs:
     uses: uc-cdis/.github/.github/workflows/integration_tests.yaml@master
     with:
       SERVICE_TO_TEST: fence
+      QUAY_REPO: fence
+      # The private repo mirror never pushes to Quay: test its branch image from private ECR
+      PRIVATE_TEST: ${{ github.repository == 'uc-cdis/fence-private' }}
     secrets:
       CI_TEST_ORCID_USERID: ${{ secrets.CI_TEST_ORCID_USERID }}
       CI_TEST_ORCID_PASSWORD: ${{ secrets.CI_TEST_ORCID_PASSWORD }}
