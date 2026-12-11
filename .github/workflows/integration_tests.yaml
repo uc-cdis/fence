@@ -5,13 +5,10 @@ on: pull_request
 jobs:
   integration_tests:
     name: Integration tests
-    # TODO: switch back to @master once uc-cdis/.github feat/private is merged
-    uses: uc-cdis/.github/.github/workflows/integration_tests.yaml@feat/private
+    uses: uc-cdis/.github/.github/workflows/integration_tests.yaml@master
     with:
       SERVICE_TO_TEST: fence
       QUAY_REPO: fence
-      # TODO: remove once gen3-code-vigil feat/private is merged
-      TEST_REPO_BRANCH: feat/private
       # The private repo mirror never pushes to Quay: test its branch image from private ECR
       PRIVATE_TEST: ${{ github.repository == 'uc-cdis/fence-private' }}
     secrets:
