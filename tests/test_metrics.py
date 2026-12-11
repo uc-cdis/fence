@@ -627,6 +627,107 @@ def test_presigned_url_log_audit_headers(
         assert any(s.startswith("bytes:") for s in additional)
 
 
+@pytest.fixture
+def mock_single_file_download(
+    app,
+    monkeypatch,
+    make_audit_service_client,
+    mock_arborist_requests,
+    indexd_client_with_arborist,
+):
+    """
+    Serve single-file downloads of an S3 file at `/programs/A`, with arborist
+    allowing every check and audit schema 1.1 (first version that sends additional_data)
+
+    Returns the mocked audit-service `requests` module.
+    """
+    mock_arborist_requests({"arborist/auth/request": {"POST": ({"auth": True}, 200)}})
+    indexd_client_with_arborist(["/programs/A"])
+    monkeypatch.setattr(
+        app, "audit_service_client", make_audit_service_client({"type": "api"})
+    )
+    AUDIT_SCHEMA_CACHE.set(
+        "audit_schema", {"login": {"version": 2.1}, "presigned_url": {"version": 1.1}}
+    )
+    audit_service_requests = mock.Mock()
+    audit_service_requests.post.return_value = MockResponse(data={}, status_code=201)
+    monkeypatch.setattr("fence.resources.audit.client.requests", audit_service_requests)
+    return audit_service_requests
+
+
+SINGLE_FILE_POST_ADDITIONAL_DATA = [
+    "User-Agent:pytest",
+    mock.ANY,  # duration
+    mock.ANY,  # bytes
+    "http_method:POST",
+    {"bulk": False, "bulk_files": []},
+]
+
+
+@pytest.mark.parametrize("guid", ["dg.hello/abc", "access-1"])
+def test_drs_post_presigned_url_log(
+    guid, client, user_client, kid, rsa_private_key, mock_single_file_download
+):
+    """
+    Tests that a single-file DRS download over POST is logged correctly.
+
+    Also checks one that starts like the bulk route's /objects/access.
+    """
+    path = f"/ga4gh/drs/v1/objects/{guid}/access/s3"
+
+    response = client.post(
+        path, json={}, headers=bearer_headers(user_client, kid, rsa_private_key)
+    )
+
+    assert response.status_code == 200, response.text
+    assert mock_single_file_download.post.call_args_list == [
+        presigned_url_log_call(
+            path,
+            guid,
+            200,
+            resource_paths=["/programs/A"],
+            protocol="s3",
+            username=user_client.username,
+            sub=user_client.user_id,
+            additional_data=SINGLE_FILE_POST_ADDITIONAL_DATA,
+        )
+    ]
+
+
+def test_drs_post_presigned_url_log_with_passport(
+    client, mock_single_file_download, monkeypatch
+):
+    """
+    Tests that a single-file DRS download with a Passport is logged correctly.
+    """
+    monkeypatch.setitem(config, "GA4GH_PASSPORTS_TO_DRS_ENABLED", True)
+    path = "/ga4gh/drs/v1/objects/dg.hello/abc/access/s3"
+
+    with mock.patch(
+        "fence.blueprints.data.indexd.sync_gen3_users_authz_from_ga4gh_passports",
+        return_value={"alice": mock.Mock(username="alice", id=1)},
+    ):
+        response = client.post(
+            path,
+            json={"passports": ["passport-token"]},
+            headers={"User-Agent": "pytest"},
+        )
+
+    assert response.status_code == 200, response.text
+    assert mock_single_file_download.post.call_args_list == [
+        presigned_url_log_call(
+            path,
+            "dg.hello/abc",
+            200,
+            resource_paths=["/programs/A"],
+            protocol="s3",
+            username="alice",
+            sub=1,
+            additional_data=SINGLE_FILE_POST_ADDITIONAL_DATA,
+        )
+    ]
+
+
 #################################
 # Bulk presigned URL audit logs #
 #################################

@@ -2,6 +2,7 @@ import flask
 from functools import wraps
 import traceback
 import time
+from types import MappingProxyType
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from cdislogging import get_logger
@@ -16,6 +17,11 @@ logger = get_logger(__name__)
 
 BULK_DOWNLOAD_ENDPOINTS = frozenset(
     ["/data/download/bulk", "/ga4gh/drs/v1/objects/access"]
+)
+# Single-file download view -> its GUID argument. Matches any method (DRS
+# Passports come by POST).
+SINGLE_FILE_DOWNLOAD_VIEWS = MappingProxyType(
+    {"data.download_file": "file_id", "ga4gh.get_ga4gh_signed_url": "object_id"}
 )
 
 
@@ -67,16 +73,10 @@ def create_audit_log_for_request(response, duration):
             # could use `flask.request.url` but we don't want the root URL
             request_url += f"?{flask.request.query_string.decode('utf-8')}"
 
-        if method == "GET" and (
-            endpoint.startswith("/data/download/")
-            or endpoint.startswith("/ga4gh/drs/v1/objects/")
-        ):
-            if endpoint.startswith("/data/download/"):
-                guid = endpoint[len("/data/download/") :]
-            else:
-                guid = endpoint[len("/ga4gh/drs/v1/objects/") :]
-                guid = guid.split("/access/")[0]
-
+        if flask.request.endpoint in SINGLE_FILE_DOWNLOAD_VIEWS:
+            guid = flask.request.view_args[
+                SINGLE_FILE_DOWNLOAD_VIEWS[flask.request.endpoint]
+            ]
             audit_data.get("additional_data", []).append(f"duration:{duration}")
             audit_data.get("additional_data", []).append(
                 f"bytes:{response.content_length}"
