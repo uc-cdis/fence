@@ -92,6 +92,7 @@ def modify_client_action(
     allowed_scopes=None,
     append=False,
     expires_in=None,
+    jwks=None,
 ):
     driver = get_SQLAlchemyDriver(DB)
     with driver.session as s:
@@ -134,6 +135,9 @@ def modify_client_action(
                 else:
                     metadata["scope"] = " ".join(allowed_scopes)
                     logger.info("Updating allowed_scopes to {}".format(allowed_scopes))
+            if jwks is not None:
+                metadata["jwks"] = jwks
+                logger.info("Updating registered JWKS (public keys)")
             if expires_in:
                 client.expires_at = get_client_expires_at(
                     expires_in=expires_in, grant_types=client.grant_types
@@ -143,6 +147,41 @@ def modify_client_action(
         s.commit()
         if arborist is not None and policies:
             arborist.update_client(client.client_id, policies)
+
+
+_PRIVATE_JWK_MEMBERS = frozenset({"d", "p", "q", "dp", "dq", "qi", "oth", "k"})
+
+
+def load_jwks_file(path):
+    """
+    Read and validate a JWKS (JSON Web Key Set) file holding a client's public keys.
+
+    Raises:
+        ValueError: if the file is not a JWKS, has no keys, or contains private key
+            material (which must never be stored on the server).
+    """
+    with open(path) as f:
+        try:
+            jwks = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ValueError("JWKS file {} is not valid JSON: {}".format(path, exc))
+    keys = jwks.get("keys") if isinstance(jwks, dict) else None
+    if not isinstance(keys, list) or not keys:
+        raise ValueError(
+            'JWKS file {} must be a JSON object with a non-empty "keys" list'.format(
+                path
+            )
+        )
+    for key in keys:
+        if not isinstance(key, dict) or "kty" not in key:
+            raise ValueError("Every JWKS key must be an object with a 'kty' member")
+        private = sorted(_PRIVATE_JWK_MEMBERS & set(key))
+        if private:
+            raise ValueError(
+                "JWKS key {} contains private key members {}; register public keys "
+                "only".format(key.get("kid", "(no kid)"), private)
+            )
+    return jwks
 
 
 def create_client_action(

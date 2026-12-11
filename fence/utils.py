@@ -92,12 +92,17 @@ def create_client(
     policies=None,
     allowed_scopes=None,
     expires_in=None,
+    jwks=None,
 ):
+    if jwks is not None and not confidential:
+        raise ValueError("A JWKS can only be registered on a confidential client")
     client_id, client_secret, hashed_secret = generate_client_credentials(confidential)
     if arborist is not None:
         arborist.create_client(client_id, policies)
     driver = get_SQLAlchemyDriver(DB)
     auth_method = "client_secret_basic" if confidential else "none"
+    if jwks is not None:
+        auth_method = "private_key_jwt"
 
     allowed_scopes = allowed_scopes or config["CLIENT_ALLOWED_SCOPES"]
     _extra_prefixes = tuple(config.get("EXTRA_ALLOWED_SCOPE_PREFIXES", []))
@@ -146,6 +151,7 @@ def create_client(
             is_confidential=confidential,
             token_endpoint_auth_method=auth_method,
             expires_in=expires_in,
+            jwks=jwks,
         )
         s.add(client)
         s.commit()
@@ -477,6 +483,59 @@ def _is_smart_scope(scope: str) -> bool:
     return scope.startswith(_SMART_SCOPE_PREFIXES) or scope in _SMART_SCOPE_LITERALS
 
 
+_RESOURCE_SCOPE_RE = re.compile(
+    r"^(?P<prefix>patient|user|system)/(?P<resource>\*|[A-Za-z]+)"
+    r"\.(?P<permissions>[A-Za-z*]+)(?P<query>\?.*)?$"
+)
+_V2_PERMISSION_LETTERS = frozenset("cruds")
+
+
+def _scope_is_covered(requested: str, registered: str) -> bool:
+    """
+    Return True if a scope registered on a client grants the requested scope.
+
+    Exact matches are always covered. Beyond that, SMART resource scopes
+    (``patient/``, ``user/``, ``system/``) follow SMART's own narrowing rules:
+
+    - a wildcard resource (``user/*.rs``) covers any single resource (``user/Patient.rs``)
+    - SMART v2 permission letters may be narrowed (``rs`` covers ``r`` and ``s``)
+    - a scope with a granular filter (``patient/Condition.rs?category=x``) is covered
+      by the same scope without a filter, but a registered filtered scope only
+      covers exactly itself
+
+    Nothing ever widens: the prefix must match, and the requested resource and
+    permissions must be within the registered ones.
+    """
+    if requested == registered:
+        return True
+    req = _RESOURCE_SCOPE_RE.match(requested)
+    reg = _RESOURCE_SCOPE_RE.match(registered)
+    if not req or not reg:
+        return False
+    if req["prefix"] != reg["prefix"]:
+        return False
+    if reg["resource"] not in ("*", req["resource"]):
+        return False
+    if reg["query"] is not None and reg["query"] != req["query"]:
+        return False
+    req_perms, reg_perms = req["permissions"], reg["permissions"]
+    if req_perms == reg_perms:
+        return True
+    return (
+        set(req_perms) <= _V2_PERMISSION_LETTERS
+        and set(reg_perms) <= _V2_PERMISSION_LETTERS
+        and set(req_perms) <= set(reg_perms)
+    )
+
+
+def _scopes_covered_by_client(scopes, client) -> bool:
+    registered = client.allowed_scopes
+    return all(
+        any(_scope_is_covered(scope, granted) for granted in registered)
+        for scope in scopes
+    )
+
+
 def _requires_user_context(scope: str) -> bool:
     """Return True for SMART scopes that require a logged-in user (not Backend Services)."""
     return _is_smart_scope(scope) and not scope.startswith("system/")
@@ -501,15 +560,18 @@ def validate_scopes(request_scopes, client):
                     " ".join(scopes),
                 )
                 raise InvalidScopeError("Failed to Authorize due to unsupported scope")
-            # SMART scopes are allowed beyond CLIENT_ALLOWED_SCOPES, but any
-            # non-SMART scopes in the request still must be on the client allowlist.
-            non_smart_scopes = {s for s in scopes if not _is_smart_scope(s)}
-            if non_smart_scopes and not set(client.allowed_scopes).issuperset(
-                non_smart_scopes
-            ):
+
+            # Every requested scope, SMART or not, must be covered by a scope registered
+            # on the client (an exact match, or SMART narrowing of a registered
+            # wildcard, see _scope_is_covered). EXTRA_ALLOWED_SCOPE_PREFIXES /
+            # EXTRA_ALLOWED_SCOPES only widen what can be registered at client creation;
+            # they never exempt a request from this check. Client.check_requested_scopes
+            # is not used here because it demands 'openid', which Backend Services
+            # (system/ only) requests do not carry.
+            if not _scopes_covered_by_client(scopes, client):
                 logger.debug(
-                    "Non-SMART scopes %s not in client allowed scopes %s",
-                    non_smart_scopes,
+                    "SMART request scopes %s not all in client allowed scopes %s",
+                    scopes,
                     client.scope,
                 )
                 raise InvalidScopeError("Failed to Authorize due to unsupported scope")
