@@ -5,13 +5,15 @@ on: pull_request
 jobs:
   integration_tests:
     name: Integration tests
-    uses: uc-cdis/.github/.github/workflows/integration_tests.yaml@master
+    # TODO: switch back to @master once uc-cdis/.github feat/private is merged
+    uses: uc-cdis/.github/.github/workflows/integration_tests.yaml@feat/private
     with:
       SERVICE_TO_TEST: fence
       QUAY_REPO: fence
-      # if this is the private repo mirror: test the branch image from private ECR. The shared workflow
-      # runs this with `curl ... | bash` from the workspace, so the shell expands GITHUB_WORKSPACE.
-      SETUP_SCRIPT_2: ${{ github.repository == 'uc-cdis/fence-private' && 'file://${GITHUB_WORKSPACE}/.github/scripts/use-private-image.sh' || '' }}
+      # TODO: remove once gen3-code-vigil feat/private is merged
+      TEST_REPO_BRANCH: feat/private
+      # The private repo mirror never pushes to Quay: test its branch image from private ECR
+      PRIVATE_TEST: ${{ github.repository == 'uc-cdis/fence-private' }}
     secrets:
       CI_TEST_ORCID_USERID: ${{ secrets.CI_TEST_ORCID_USERID }}
       CI_TEST_ORCID_PASSWORD: ${{ secrets.CI_TEST_ORCID_PASSWORD }}
