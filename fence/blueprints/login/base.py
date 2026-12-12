@@ -351,9 +351,10 @@ def state_session_key(idp_name: str) -> str:
 
 
 def prepare_login_log(idp_name):
-    x_forwarded_headers = [
-        f"{header}:{value}" for header, value in flask.request.headers if "X-" in header
-    ]
+    # the audit-service requires `additional_data` to be a dict
+    x_forwarded_headers = {
+        header: value for header, value in flask.request.headers if "X-" in header
+    }
     flask.g.audit_data = {
         "username": flask.g.user.username,
         "sub": flask.g.user.id,

@@ -77,11 +77,14 @@ def create_audit_log_for_request(response, duration):
                 guid = endpoint[len("/ga4gh/drs/v1/objects/") :]
                 guid = guid.split("/access/")[0]
 
-            audit_data.get("additional_data", []).append(f"duration:{duration}")
-            audit_data.get("additional_data", []).append(
-                f"bytes:{response.content_length}"
+            additional_data = audit_data.setdefault("additional_data", {})
+            additional_data.update(
+                {
+                    "duration": duration,
+                    "bytes": response.content_length,
+                    "http_method": method,
+                }
             )
-            audit_data.get("additional_data", []).append(f"http_method:{method}")
             flask.current_app.audit_service_client.create_presigned_url_log(
                 status_code=response.status_code,
                 request_url=request_url,
@@ -99,17 +102,18 @@ def create_audit_log_for_request(response, duration):
                 )
         elif method == "POST" and endpoint in BULK_DOWNLOAD_ENDPOINTS:
             request_url = _clean_authorization_request_url(request_url)
-            additional_data = audit_data.get("additional_data", []) + [
-                f"duration:{duration}",
-                f"http_method:{method}",
-            ]
+            additional_data = {
+                **(audit_data.get("additional_data") or {}),
+                "duration": duration,
+                "http_method": method,
+            }
             flask.current_app.audit_service_client.create_presigned_url_logs(
                 [
                     {
                         **file_log,
                         "request_url": request_url,
                         "action": "download",
-                        "additional_data": list(additional_data),
+                        "additional_data": additional_data,
                         "bulk": True,
                     }
                     for file_log in audit_data.get("bulk_files", [])

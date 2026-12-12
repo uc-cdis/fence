@@ -354,7 +354,7 @@ class AuditServiceClient:
         Returns:
             dict: the audit log body
         """
-        additional_data = [] if additional_data is None else additional_data
+        additional_data = {} if additional_data is None else dict(additional_data)
         bulk_files = [] if bulk_files is None else bulk_files
         data = {
             "request_url": request_url,
@@ -378,7 +378,7 @@ class AuditServiceClient:
                 .get("version")
                 >= 1.1
             ):
-                additional_data.append({"bulk": bulk, "bulk_files": bulk_files})
+                additional_data.update({"bulk": bulk, "bulk_files": bulk_files})
                 data["additional_data"] = additional_data
 
         else:
@@ -398,7 +398,7 @@ class AuditServiceClient:
         upstream_idp=None,
         shib_idp=None,
         client_id=None,
-        additional_data=[],
+        additional_data=None,
         ip=None,
     ):
         """
@@ -436,7 +436,7 @@ class AuditServiceClient:
                 AUDIT_SCHEMA_CACHE.get("audit_schema").get("login").get("version")
                 >= 2.1
             ):
-                data["additional_data"] = additional_data
+                data["additional_data"] = additional_data or {}
 
             if AUDIT_SCHEMA_CACHE.get("audit_schema").get("login").get("version") >= 2:
                 data["ip"] = ip
