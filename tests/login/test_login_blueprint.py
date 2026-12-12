@@ -359,6 +359,17 @@ def test_cilogon_login_without_upstream_idps_or_hide_idps(
     a single URL without `idp`, and the CILogon IdP list is not fetched.
     """
     monkeypatch.setitem(config, "HIDE_IDPS", [])
+    # keep only the plain CILogon option: `/login` processes all the options, and the
+    # other CILogon options set `upstream_idps`, which would fetch the IdP list
+    monkeypatch.setitem(
+        config,
+        "LOGIN_OPTIONS",
+        [
+            option
+            for option in config["LOGIN_OPTIONS"]
+            if option["idp"] != "cilogon" or option["name"] == "CILogon Login"
+        ],
+    )
 
     urls = _get_login_provider_urls(client, "CILogon Login")
 
