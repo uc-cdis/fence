@@ -209,16 +209,20 @@ class FenceConfig(Config):
             raise TypeError(
                 "Expected 'RAS_PREFER_ERA_IDENTITY' configuration to be a boolean."
             )
-        if self._configs["RAS_PREFER_ERA_IDENTITY"]:
-            unmet = []
-            if not self._configs["GLOBAL_PARSE_VISAS_ON_LOGIN"]:
-                unmet.append("GLOBAL_PARSE_VISAS_ON_LOGIN")
+        if (
+            self._configs["RAS_PREFER_ERA_IDENTITY"]
+            and not self._configs["GLOBAL_PARSE_VISAS_ON_LOGIN"]
+        ):
+            logger.warning(
+                "RAS_PREFER_ERA_IDENTITY is enabled, but GLOBAL_PARSE_VISAS_ON_LOGIN is "
+                "disabled. RAS-authenticated users will be resolved as their eRA identity "
+                "when possible, but download permissions will be delayed until the next "
+                "update-visas cronjob execution."
+            )
             if not self._configs["ENABLE_VISA_UPDATE_CRON"]:
-                unmet.append("ENABLE_VISA_UPDATE_CRON")
-            if unmet:
-                raise Exception(
-                    f"eRA identity favoritism is enabled but these are disabled: "
-                    f"{", ".join(unmet)}"
+                logger.warning(
+                    "However, ENABLE_VISA_UPDATE_CRON is also disabled, so eRA users will "
+                    "never receive download permissions."
                 )
 
         for idp_id, idp in self._configs.get("OPENID_CONNECT", {}).items():
