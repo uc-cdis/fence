@@ -318,12 +318,6 @@ def _get_login_provider_urls(client, provider_name):
             ["urn:mace:incommon:osu.edu"],  # not in this option's upstream_idps
             ["University of Chicago", "Google"],
         ),
-        (
-            # no `upstream_idps` but HIDE_IDPS is set: all the non-hidden IdPs
-            "CILogon Login",
-            ["urn:mace:incommon:osu.edu"],
-            ["University of Chicago", "Google", "Example Org"],
-        ),
     ],
 )
 def test_cilogon_idp_discovery_logins(
@@ -355,14 +349,23 @@ def test_cilogon_idp_discovery_logins(
     assert "/login/cilogon" in app_routes
 
 
-def test_cilogon_login_without_upstream_idps_or_hide_idps(
-    client, monkeypatch, cilogon_idp_discovery
+@pytest.mark.parametrize(
+    "hide_idps",
+    [
+        [],
+        # HIDE_IDPS alone (e.g. set for InCommon) does not enable the CILogon IdP list
+        ["urn:mace:incommon:osu.edu"],
+    ],
+)
+def test_cilogon_login_without_upstream_idps(
+    client, monkeypatch, cilogon_idp_discovery, hide_idps
 ):
     """
-    Without `upstream_idps` and HIDE_IDPS, the CILogon option is a plain CILogon login:
-    a single URL without `idp`, and the CILogon IdP list is not fetched.
+    Without `upstream_idps`, the CILogon option is a plain CILogon login, whether or
+    not HIDE_IDPS is set: a single URL without `idp`, and the CILogon IdP list is not
+    fetched.
     """
-    monkeypatch.setitem(config, "HIDE_IDPS", [])
+    monkeypatch.setitem(config, "HIDE_IDPS", hide_idps)
     # keep only the plain CILogon option: `/login` processes all the options, and the
     # other CILogon options set `upstream_idps`, which would fetch the IdP list
     monkeypatch.setitem(

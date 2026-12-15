@@ -198,13 +198,13 @@ def get_provider_info(login_details):
         discovery_details = {"url": shib_url, "format": "shibboleth"}
         requested_upstream_idps = login_details.get("shib_idps", [])
     elif login_details["idp"] == CILOGON_IDP_NAME:
-        # CILogon IdP filtering special handling case. This is only enabled when the login option sets `upstream_idps` or when
-        # `HIDE_IDPS` is set; otherwise this is a plain CILogon login, and the user picks
-        # an IdP on the CILogon page. With `HIDE_IDPS` and no `upstream_idps`, all the
-        # CILogon IdPs that are not hidden are listed.
-        if requested_upstream_idps or hide_idps_list:
+        # CILogon IdP filtering special handling case. This is only enabled when the
+        # login option sets `upstream_idps` ('*' for all the CILogon IdPs); the list is
+        # then filtered by `HIDE_IDPS`. Otherwise this is a plain CILogon login, and the
+        # user picks an IdP on the CILogon page.
+        # Note : setting `HIDE_IDPS` only without also setting `upstream_idps` will not hide any IdPs from the CILogon drop down list.
+        if requested_upstream_idps:
             discovery_details = get_cilogon_idp_discovery()
-            requested_upstream_idps = requested_upstream_idps or "*"
         else:
             discovery_details = {}
     else:
