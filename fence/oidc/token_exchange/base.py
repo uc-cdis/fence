@@ -109,6 +109,7 @@ class SubjectTokenHandler(ABC):
         Raises:
             OAuth2Error: if no issuer can be read from the token
         """
+        raise NotImplementedError
 
     @abstractmethod
     def validate(self, subject_token, subject_token_type, issuer, client):
@@ -134,6 +135,7 @@ class SubjectTokenHandler(ABC):
         Raises:
             OAuth2Error: if the subject token is not acceptable
         """
+        raise NotImplementedError
 
     @abstractmethod
     def exchange(self, validated_token, issuer_policy):
@@ -151,6 +153,7 @@ class SubjectTokenHandler(ABC):
         Raises:
             OAuth2Error: if the exchange cannot go ahead
         """
+        raise NotImplementedError
 
 
 class RequestedTokenHandler(ABC):
@@ -187,3 +190,4 @@ class RequestedTokenHandler(ABC):
         Return:
             IssuedToken
         """
+        raise NotImplementedError
