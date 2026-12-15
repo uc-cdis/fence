@@ -1196,18 +1196,9 @@ GLOBAL_PARSE_VISAS_ON_LOGIN: false
 # `parse_visas` CANNOT be used
 ENABLE_VISA_UPDATE_CRON: false
 
-# Set to true, this enables eRA identity favoritism. When RAS reports that the signed-in user
-# has a linked eRA Commons account, Fence will resolve the user as their eRA Commons identity
-# instead of their primary identity during login, during the passport permission sync, and
-# during the periodic permission refresh. This feature is a compatibility tool for integrating
-# with environments that primarily identify users by their eRA identity. Because dbGaP
-# permissions are granted to eRA identities, keying users by their eRA ID causes Arborist to
-# include dbGaP permissions in the user's AuthZ permission set.
-#
-# Requirements:
-# - `OPENID_CONNECT.ras.scope` must include `federated_identities_ial2`.
-# - `GLOBAL_PARSE_VISAS_ON_LOGIN` must be true.
-# - `ENABLE_VISA_UPDATE_CRON` must be true.
+# Set to true, this enables eRA identity favoritism, provided that other configuration
+# requirements are met.
+# For more information, see: docs/additional_documentation/era_identity_favoritism.md.
 RAS_PREFER_ERA_IDENTITY: false
 
 # Settings for usersync with visas
