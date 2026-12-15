@@ -1932,7 +1932,6 @@ class UserSyncer(object):
                 )
             except ArboristError as e:
                 self.logger.info("couldn't put group: {}".format(str(e)))
-                # TODO should this raise an error?
 
         # Update policies for built-in (`anonymous` and `logged-in`) groups
 
@@ -1942,7 +1941,6 @@ class UserSyncer(object):
                 response = self.arborist_client.put_group(builtin_group)
             except ArboristError as e:
                 self.logger.info("couldn't put group: {}".format(str(e)))
-                # TODO should this raise an error?
 
         # Now add back policies that are in the user.yaml
         for policy in user_yaml.authz.get("anonymous_policies", []):

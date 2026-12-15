@@ -89,9 +89,7 @@ def get_task_token_ttls(task_token_type: str) -> tuple[int, int]:
     Returns:
         tuple: (default TTL, max TTL)
     """
-    default_ttl = config["DEFAULT_TASK_TOKEN_TTL"].get(
-        task_token_type, config["MAX_ACCESS_TOKEN_TTL"]
-    )
+    default_ttl = config.get_task_token_default_ttl(task_token_type)
     max_ttl = config["MAX_TASK_TOKEN_TTL"].get(task_token_type, default_ttl)
     return default_ttl, max_ttl
 
