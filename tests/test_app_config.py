@@ -7,12 +7,36 @@ from unittest.mock import MagicMock
 from flask import Flask
 from mock import patch
 import pytest
+import yaml
 
 from azure.core.exceptions import ResourceNotFoundError
 import fence
 from fence import app_init, _check_azure_storage
-from fence.config import FenceConfig
+from fence.config import FenceConfig, DEFAULT_CFG_PATH
 from tests.conftest import FakeBlobServiceClient
+
+
+TEST_CFG_PATH = os.path.join(os.path.dirname(__file__), "test-fence-config.yaml")
+MAX_ACCESS_TOKEN_TTL = 3600
+
+
+@pytest.fixture
+def load_config(tmp_path):
+    """
+    Return a function that loads the test config, with the given overrides, into a
+    fresh `FenceConfig`, leaving the real `config` untouched.
+    """
+
+    def _load(**overrides):
+        with open(TEST_CFG_PATH) as f:
+            cfg = yaml.safe_load(f)
+        cfg["MAX_ACCESS_TOKEN_TTL"] = MAX_ACCESS_TOKEN_TTL
+        cfg.update(overrides)
+        path = tmp_path / "task-token-fence-config.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        return FenceConfig(DEFAULT_CFG_PATH).load(config_path=str(path))
+
+    return _load
 
 
 @pytest.mark.parametrize(
@@ -139,3 +163,44 @@ def test_app_config_parent_child_study_mapping(monkeypatch):
     ]
     with pytest.raises(Exception):
         FenceConfig._validate_parent_child_studies(invalid_dbgap_configs)
+
+
+def test_valid_task_token_ttls(load_config):
+    """A max task token TTL that is not lower than the default task token TTL is accepted."""
+    default_ttls = {"FOO": 100, "BAR": 100}
+    max_ttls = {
+        # max higher than the default
+        "FOO": 200,
+        # max equal to the default
+        "BAR": 100,
+        # max higher than the default, which falls back to MAX_ACCESS_TOKEN_TTL
+        "XYZ": MAX_ACCESS_TOKEN_TTL + 1,
+    }
+    cfg = load_config(DEFAULT_TASK_TOKEN_TTL=default_ttls, MAX_TASK_TOKEN_TTL=max_ttls)
+    assert cfg["DEFAULT_TASK_TOKEN_TTL"] == default_ttls
+    assert cfg["MAX_TASK_TOKEN_TTL"] == max_ttls
+
+
+@pytest.mark.parametrize(
+    ("default_ttl", "max_ttl"),
+    [
+        # max lower than the default
+        (200, 100),
+        # max lower than the default, which falls back to MAX_ACCESS_TOKEN_TTL
+        (None, MAX_ACCESS_TOKEN_TTL - 1),
+    ],
+)
+def test_max_task_token_ttl_lower_than_default(load_config, default_ttl, max_ttl):
+    """A max task token TTL lower than the default task token TTL is rejected."""
+    default_ttls = {"FOO": 100}
+    if default_ttl:
+        default_ttls["BAR"] = default_ttl
+    max_ttls = {"FOO": 200, "BAR": max_ttl}
+    with pytest.raises(
+        Exception,
+        match=(
+            f"MAX_TASK_TOKEN_TTL for task token type 'BAR' \\({max_ttl}\\) "
+            f"cannot be lower than its default TTL \\({default_ttl or MAX_ACCESS_TOKEN_TTL}\\)"
+        ),
+    ):
+        load_config(DEFAULT_TASK_TOKEN_TTL=default_ttls, MAX_TASK_TOKEN_TTL=max_ttls)
