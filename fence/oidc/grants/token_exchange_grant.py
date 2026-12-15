@@ -15,7 +15,7 @@ from cdislogging import get_logger
 
 from fence.auth import get_ip_information_string
 from fence.config import config
-from fence.models import ClientAuthType, GrantType, IssSubPairToUser
+from fence.models import GrantType, IssSubPairToUser
 from fence.oidc.token_exchange import (
     get_requested_token_handler,
     get_subject_token_handler,
@@ -28,6 +28,14 @@ from fence.oidc.token_exchange.base import (
 logger = get_logger(__name__)
 
 GRANT_TYPE_TOKEN_EXCHANGE = GrantType.token_exchange.value
+
+
+def _describe_client(client):
+    """
+    Return:
+        str: ``client`` for a log line, which may be no client at all
+    """
+    return f"client '{client.client_id}'" if client else "no client"
 
 
 class InvalidTargetError(OAuth2Error):
@@ -44,14 +52,14 @@ class InvalidTargetError(OAuth2Error):
 class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
     """
     Implement the RFC 8693 token exchange grant.
+
+    Which clients may make a request is up to the subject token's handler (see
+    ``SubjectTokenHandler.token_endpoint_auth_methods`` and
+    ``client_required``), so the grant has no client authentication methods of
+    its own.
     """
 
     GRANT_TYPE = GRANT_TYPE_TOKEN_EXCHANGE
-
-    TOKEN_ENDPOINT_AUTH_METHODS = [
-        ClientAuthType.basic.value,
-        ClientAuthType.post.value,
-    ]
 
     def validate_token_request(self):
         """
@@ -65,14 +73,17 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
         if not exchange_config.get("enabled"):
             raise UnsupportedGrantTypeError(self.GRANT_TYPE)
 
-        client = self.authenticate_token_endpoint_client()
-        if not client.check_grant_type(self.GRANT_TYPE):
-            raise UnauthorizedClientError(
-                f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"
-            )
-        self.request.client = client
-
         params = self.request.payload.data
+
+        # the subject token's handler decides which clients may make the
+        # request, so it is selected before the client is authenticated
+        subject_token_type = params.get("subject_token_type")
+        if not subject_token_type:
+            raise InvalidRequestError("Missing 'subject_token_type' in request")
+        subject_handler = get_subject_token_handler(subject_token_type)
+
+        client = self._authenticate_client(subject_handler)
+        self.request.client = client
 
         if params.get("actor_token") or params.get("actor_token_type"):
             raise InvalidRequestError(
@@ -89,15 +100,9 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
         if not subject_token:
             raise InvalidRequestError("Missing 'subject_token' in request")
 
-        subject_token_type = params.get("subject_token_type")
-        if not subject_token_type:
-            raise InvalidRequestError("Missing 'subject_token_type' in request")
-
         requested_token_type = (
             params.get("requested_token_type") or TOKEN_TYPE_ACCESS_TOKEN
         )
-
-        subject_handler = get_subject_token_handler(subject_token_type)
         requested_handler = get_requested_token_handler(requested_token_type)
 
         issuer = subject_handler.resolve_issuer(subject_token)
@@ -127,22 +132,27 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
             )
 
         allowed_clients = policy.get("allowed_clients") or []
-        if allowed_clients and client.client_id not in allowed_clients:
+        if allowed_clients and not (client and client.client_id in allowed_clients):
+            rejected = (
+                f"client_id '{client.client_id}' (client '{client.name}') is"
+                if client
+                else "a request with no client is"
+            )
             logger.info(
-                f"Rejecting token exchange: client_id '{client.client_id}' "
-                f"(client '{client.name}') is not in the allowed_clients list for "
-                f"issuer '{issuer}'"
+                f"Rejecting token exchange: {rejected} not in the allowed_clients "
+                f"list for issuer '{issuer}'"
             )
             raise UnauthorizedClientError(
                 "This client is not authorized to exchange tokens from this issuer"
             )
 
         validated_subject = subject_handler.validate(
-            subject_token, subject_token_type, issuer
+            subject_token, subject_token_type, issuer, client=client
         )
 
         self.subject_handler = subject_handler
         self.requested_handler = requested_handler
+        self.requested_token_type = requested_token_type
         self.subject_token_type = subject_token_type
         self.issuer = issuer
         self.issuer_policy = policy
@@ -150,9 +160,56 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
         self.granted_scope = self._resolve_scope(client, policy)
 
         logger.info(
-            f"Validated token exchange request from client "
-            f"'{client.client_id}' for subject '{validated_subject.subject}' "
-            f"issued by '{issuer}' as '{subject_token_type}'"
+            f"Validated token exchange request from {_describe_client(client)} "
+            f"for subject '{validated_subject.subject}' issued by '{issuer}' as "
+            f"'{subject_token_type}'"
+        )
+
+    def _authenticate_client(self, subject_handler):
+        """
+        Authenticate the client as the subject token's handler allows.
+
+        A request with no client credentials has no client, if the handler
+        allows that. Credentials that are sent must authenticate: a failed
+        authentication never falls back to an exchange with no client.
+
+        Args:
+            subject_handler (SubjectTokenHandler): the subject token's handler
+
+        Return:
+            fence.models.Client: the authenticated client, or None
+
+        Raises:
+            InvalidClientError: if the client cannot authenticate with one of
+                the handler's methods, including when it sends no credentials
+                but the handler requires a client
+            UnauthorizedClientError: if the client is not registered for this
+                grant
+        """
+        if not subject_handler.client_required and not self._has_client_credentials():
+            return None
+
+        client = self.server.authenticate_client(
+            self.request, subject_handler.token_endpoint_auth_methods
+        )
+        self.server.send_signal("after_authenticate_client", client=client, grant=self)
+        if not client.check_grant_type(self.GRANT_TYPE):
+            raise UnauthorizedClientError(
+                f"The client is not authorized to use 'grant_type={self.GRANT_TYPE}'"
+            )
+        return client
+
+    def _has_client_credentials(self):
+        """
+        Return:
+            bool: whether the request tries to identify a client at all, with an
+                Authorization header or a client_id or client_secret parameter
+        """
+        params = self.request.payload.data
+        return bool(
+            self.request.headers.get("Authorization")
+            or params.get("client_id")
+            or params.get("client_secret")
         )
 
     def create_token_response(self):
@@ -197,7 +254,7 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
         self.save_token(token)
 
         logger.info(
-            f"Issued token via RFC 8693 exchange: client '{client.client_id}', "
+            f"Issued token via RFC 8693 exchange: {_describe_client(client)}, "
             f"user '{result.user.username}', subject token issuer "
             f"'{self.issuer}', issued token type "
             f"'{issued.issued_token_type}', scope '{token['scope']}', "
@@ -212,7 +269,7 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
         """
         Record the exchange as a login audit log, since it authenticates the
         user to Fence the way a login does. ``client_id`` is the client that
-        made the exchange.
+        made the exchange, or None if there was none.
 
         Like the audit logs created after other requests, a failure to create
         this one is logged and does not fail the exchange.
@@ -223,6 +280,7 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
             status_code (int): the status code of the token response
         """
         issuer = self.issuer
+        client = self.request.client
         additional_data = [
             f"grant_type:{self.GRANT_TYPE}",
             f"subject_token_type:{self.subject_token_type}",
@@ -242,7 +300,7 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
                 # the Fence IdP name for issuers Fence also logs users in
                 # through (e.g. RAS), the issuer itself otherwise
                 idp=IssSubPairToUser.ISSUER_TO_IDP.get(issuer, issuer),
-                client_id=self.request.client.client_id,
+                client_id=client.client_id if client else None,
                 additional_data=additional_data,
                 ip=get_ip_information_string(),
             )
@@ -281,12 +339,16 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
     def _resolve_scope(self, client, policy, handler_scopes=None):
         """
         Resolve the scope of the issued token: the intersection of what was
-        requested, what the client is allowed, what the issuer's policy allows,
-        and what the subject token handler allows if it restricted it. Never a
-        superset of any of them.
+        requested, what the client is allowed if there is a client, what the
+        issuer's policy allows, and what the subject token handler allows if it
+        restricted it. Never a superset of any of them.
+
+        With no client, the issuer's ``allowed_scopes`` is what bounds the scope
+        while the request is validated. If nothing bounds it, nothing is
+        granted, so the exchange is rejected.
 
         Args:
-            client (fence.models.Client): the authenticated client
+            client (fence.models.Client): the authenticated client, or None
             policy (dict): the issuer's policy
             handler_scopes (set): ``TokenExchangeResult.allowed_scopes``, if the
                 subject token handler set it
@@ -294,11 +356,17 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
         Return:
             list: the granted scopes
         """
-        client_scopes = set(client.allowed_scopes)
-        policy_scopes = set(policy.get("allowed_scopes") or client_scopes)
-        allowed = client_scopes & policy_scopes
-        if handler_scopes is not None:
-            allowed &= set(handler_scopes)
+        bounds = [
+            set(scopes)
+            for scopes in (
+                client.allowed_scopes if client else None,
+                # an empty list is treated as unset, as the config validation does
+                policy.get("allowed_scopes") or None,
+                handler_scopes,
+            )
+            if scopes is not None
+        ]
+        allowed = set.intersection(*bounds) if bounds else set()
 
         requested = self.request.payload.scope
         if requested:
@@ -329,7 +397,11 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
         """
         Bound the issued token's lifetime by every authority behind it: the
         instance default, the issuer's cap, and the authority the subject token
-        handler established.
+        handler established. If this Fence issued the subject token, the issued
+        token also expires no later than the subject token. A requested token
+        type other than a Fence access token may opt out of that
+        (``RequestedTokenHandler.may_outlive_fence_subject_token``); a Fence
+        access token never can.
 
         Args:
             result (TokenExchangeResult): from the subject token handler
@@ -347,6 +419,21 @@ class TokenExchangeGrant(BaseGrant, TokenEndpointMixin):
 
         if result.expires_at is not None:
             candidates.append(int(result.expires_at) - now)
+
+        # enforced here rather than left to each subject token handler, so a
+        # Fence token can never be exchanged for a longer-lived one. The
+        # access token type is checked by identifier rather than trusting its
+        # handler's attribute, so no handler can let a Fence access token opt out
+        if self.issuer == config["BASE_URL"] and (
+            self.requested_token_type == TOKEN_TYPE_ACCESS_TOKEN
+            or not self.requested_handler.may_outlive_fence_subject_token
+        ):
+            if self.validated_subject.expires_at is None:
+                raise InvalidGrantError(
+                    "The subject token does not expire, so no token can be issued "
+                    "for it"
+                )
+            candidates.append(int(self.validated_subject.expires_at) - now)
 
         expires_in = min(candidates)
         if expires_in <= 0:

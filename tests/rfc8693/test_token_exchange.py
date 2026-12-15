@@ -16,16 +16,22 @@ from authlib.oauth2.rfc6749.errors import InvalidRequestError
 
 import tests.utils.oauth2
 from fence.config import config
-from fence.models import IssSubPairToUser, User
+from fence.models import ClientAuthType, IssSubPairToUser, User
 from fence.oidc.token_exchange import (
+    REQUESTED_TOKEN_HANDLERS,
     SUBJECT_TOKEN_HANDLERS,
     get_requested_token_handler,
     get_subject_token_handler,
 )
 from fence.oidc.token_exchange.base import (
+    IssuedToken,
+    RequestedTokenHandler,
     SubjectTokenHandler,
     TokenExchangeResult,
     ValidatedSubjectToken,
+)
+from fence.oidc.token_exchange.requested_handlers import (
+    AccessTokenRequestedTokenHandler,
 )
 from fence.resources.audit.client import AUDIT_SCHEMA_CACHE
 from tests.rfc8693.conftest import (
@@ -50,22 +56,25 @@ def exchange(client, exchange_client, **params):
 
     Args:
         client (werkzeug.test.Client): flask test client
-        exchange_client (dict): client_id/client_secret of the OAuth client
+        exchange_client (dict): client_id/client_secret of the OAuth client,
+            sent with HTTP Basic. Without a client_secret, the client_id is sent
+            as a public client's. None sends no client credentials at all.
         params: form parameters, which override the token-exchange defaults
 
     Return:
         the flask test response
     """
     data = {"grant_type": TOKEN_EXCHANGE_GRANT}
+    headers = {}
+    if exchange_client and exchange_client.get("client_secret"):
+        headers = tests.utils.oauth2.create_basic_header(
+            exchange_client["client_id"], exchange_client["client_secret"]
+        )
+    elif exchange_client:
+        data["client_id"] = exchange_client["client_id"]
     data.update(params)
     data = {k: v for k, v in data.items() if v is not None}
-    return client.post(
-        PATH_TOKEN,
-        data=data,
-        headers=tests.utils.oauth2.create_basic_header(
-            exchange_client["client_id"], exchange_client["client_secret"]
-        ),
-    )
+    return client.post(PATH_TOKEN, data=data, headers=headers)
 
 
 @pytest.fixture(scope="function")
@@ -1370,6 +1379,8 @@ class TestAuditLog:
 
 #: A token type with no real handler, for registering a fake one.
 FAKE_TOKEN_TYPE = "urn:example:params:oauth:token-type:fake"
+#: A requested token type with no real handler, for registering a fake one.
+FAKE_REQUESTED_TOKEN_TYPE = "urn:example:params:oauth:token-type:fake-requested"
 
 
 class TestHandlerDispatch:
@@ -1402,7 +1413,7 @@ class TestHandlerDispatch:
             def resolve_issuer(self, subject_token):
                 return TEST_ISSUER
 
-            def validate(self, subject_token, subject_token_type, issuer):
+            def validate(self, subject_token, subject_token_type, issuer, client):
                 FakeSubjectTokenHandler.validate_calls.append(
                     (subject_token_type, issuer)
                 )
@@ -1491,6 +1502,319 @@ class TestHandlerDispatch:
             get_subject_token_handler(FAKE_TOKEN_TYPE)
         with pytest.raises(InvalidRequestError):
             get_requested_token_handler(FAKE_TOKEN_TYPE)
+
+
+class TestFenceIssuedSubjectToken:
+    """
+    A token issued for a subject token that Fence issued never outlives it, so
+    exchanging Fence tokens cannot extend access indefinitely.
+    """
+
+    @pytest.fixture(scope="function")
+    def fence_issued_handler(self, db_session, token_exchange_config):
+        """
+        Register a subject token handler for FAKE_TOKEN_TYPE whose tokens this
+        Fence issued, and allow the type for BASE_URL. The handler leaves the
+        issued token's lifetime unbounded, so any bound comes from the grant.
+
+        Yields:
+            the handler class. Set its ``subject_expires_at`` to choose when the
+            subject token expires.
+        """
+        user = User(username="fence-issued-subject-user")
+        db_session.add(user)
+        db_session.commit()
+
+        class FenceIssuedSubjectTokenHandler(SubjectTokenHandler):
+            subject_expires_at = None
+
+            def resolve_issuer(self, subject_token):
+                return config["BASE_URL"]
+
+            def validate(self, subject_token, subject_token_type, issuer, client):
+                return ValidatedSubjectToken(
+                    encoded_token=subject_token,
+                    issuer=issuer,
+                    subject=str(user.id),
+                    expires_at=FenceIssuedSubjectTokenHandler.subject_expires_at,
+                )
+
+            def exchange(self, validated_token, issuer_policy):
+                return TokenExchangeResult(user=user)
+
+        token_exchange_config["allowed_subject_token_issuers"][config["BASE_URL"]] = {
+            "allowed_subject_token_types": [FAKE_TOKEN_TYPE],
+            "allowed_clients": [],
+        }
+        with patch.dict(
+            SUBJECT_TOKEN_HANDLERS, {FAKE_TOKEN_TYPE: FenceIssuedSubjectTokenHandler}
+        ):
+            yield FenceIssuedSubjectTokenHandler
+
+    def test_access_token_bounded_by_fence_subject_token(
+        self, client, token_exchange_client, fence_issued_handler
+    ):
+        fence_issued_handler.subject_expires_at = int(time.time()) + 120
+        response = exchange(
+            client,
+            token_exchange_client,
+            subject_token="a-fence-token",
+            subject_token_type=FAKE_TOKEN_TYPE,
+        )
+        assert response.status_code == 200, response.json
+        # rather than ACCESS_TOKEN_EXPIRES_IN
+        assert 0 < response.json["expires_in"] <= 120
+
+    def test_fence_subject_token_without_expiration_rejected(
+        self, client, token_exchange_client, fence_issued_handler
+    ):
+        response = exchange(
+            client,
+            token_exchange_client,
+            subject_token="a-fence-token",
+            subject_token_type=FAKE_TOKEN_TYPE,
+        )
+        assert response.status_code == 400, response.json
+        assert response.json["error"] == "invalid_grant"
+
+    def test_access_token_cannot_opt_out(
+        self, client, token_exchange_client, fence_issued_handler
+    ):
+        """
+        Tests a Fence access token never outlives a Fence subject token, even if
+        the handler registered for it says it may.
+        """
+
+        class OutlivingAccessTokenHandler(AccessTokenRequestedTokenHandler):
+            may_outlive_fence_subject_token = True
+
+        fence_issued_handler.subject_expires_at = int(time.time()) + 120
+        with patch.dict(
+            REQUESTED_TOKEN_HANDLERS,
+            {TOKEN_TYPE_ACCESS_TOKEN: OutlivingAccessTokenHandler},
+        ):
+            response = exchange(
+                client,
+                token_exchange_client,
+                subject_token="a-fence-token",
+                subject_token_type=FAKE_TOKEN_TYPE,
+            )
+        assert response.status_code == 200, response.json
+        assert 0 < response.json["expires_in"] <= 120
+
+    def test_other_requested_token_type_may_outlive_fence_subject_token(
+        self, client, token_exchange_config, token_exchange_client, fence_issued_handler
+    ):
+        """
+        Tests the bound is per requested token type: a type other than a Fence
+        access token can opt out of it.
+        """
+
+        class OutlivingRequestedTokenHandler(RequestedTokenHandler):
+            may_outlive_fence_subject_token = True
+
+            def issue(self, user, client, scope, expires_in):
+                return IssuedToken(
+                    token="an-outliving-token",
+                    issued_token_type=FAKE_REQUESTED_TOKEN_TYPE,
+                    token_type="N_A",
+                    expires_in=expires_in,
+                    scope=scope,
+                )
+
+        token_exchange_config["allowed_subject_token_issuers"][config["BASE_URL"]][
+            "allowed_requested_token_types"
+        ] = [FAKE_REQUESTED_TOKEN_TYPE]
+        fence_issued_handler.subject_expires_at = int(time.time()) + 120
+        with patch.dict(
+            REQUESTED_TOKEN_HANDLERS,
+            {FAKE_REQUESTED_TOKEN_TYPE: OutlivingRequestedTokenHandler},
+        ):
+            response = exchange(
+                client,
+                token_exchange_client,
+                subject_token="a-fence-token",
+                subject_token_type=FAKE_TOKEN_TYPE,
+                requested_token_type=FAKE_REQUESTED_TOKEN_TYPE,
+            )
+        assert response.status_code == 200, response.json
+        assert response.json["issued_token_type"] == FAKE_REQUESTED_TOKEN_TYPE
+        assert response.json["expires_in"] == config["ACCESS_TOKEN_EXPIRES_IN"]
+
+
+class TestClientRule:
+    """
+    Which clients may make an exchange is up to the subject token's handler.
+    Passports keep the default: a confidential client.
+    """
+
+    @pytest.fixture(scope="function")
+    def client_rule_handler(self, db_session, token_exchange_config):
+        """
+        Register a subject token handler for FAKE_TOKEN_TYPE that accepts any
+        token as a fixed user, and allow the type for TEST_ISSUER.
+
+        Yields:
+            the handler class. Set its ``token_endpoint_auth_methods`` and
+            ``client_required`` to change its client rule. Its
+            ``validate_clients`` records the client of every ``validate`` call.
+        """
+        user = User(username="client-rule-user")
+        db_session.add(user)
+        db_session.commit()
+
+        class ClientRuleSubjectTokenHandler(SubjectTokenHandler):
+            validate_clients = []
+
+            def resolve_issuer(self, subject_token):
+                return TEST_ISSUER
+
+            def validate(self, subject_token, subject_token_type, issuer, client):
+                ClientRuleSubjectTokenHandler.validate_clients.append(client)
+                return ValidatedSubjectToken(
+                    encoded_token=subject_token,
+                    issuer=issuer,
+                    subject="client-rule-subject",
+                    expires_at=int(time.time()) + 120,
+                )
+
+            def exchange(self, validated_token, issuer_policy):
+                return TokenExchangeResult(
+                    user=user, expires_at=validated_token.expires_at
+                )
+
+        token_exchange_config["allowed_subject_token_issuers"][TEST_ISSUER][
+            "allowed_subject_token_types"
+        ].append(FAKE_TOKEN_TYPE)
+        with patch.dict(
+            SUBJECT_TOKEN_HANDLERS, {FAKE_TOKEN_TYPE: ClientRuleSubjectTokenHandler}
+        ):
+            yield ClientRuleSubjectTokenHandler
+
+    @pytest.fixture(scope="function")
+    def no_client_handler(self, client_rule_handler):
+        """``client_rule_handler``, accepting a request with no client."""
+        client_rule_handler.token_endpoint_auth_methods = [
+            ClientAuthType.none.value,
+            ClientAuthType.basic.value,
+            ClientAuthType.post.value,
+        ]
+        client_rule_handler.client_required = False
+        return client_rule_handler
+
+    @pytest.mark.parametrize("client_kind", ["none", "public"])
+    def test_passport_requires_confidential_client(
+        self,
+        client,
+        token_exchange_config,
+        public_token_exchange_client,
+        client_kind,
+        kid,
+        rsa_private_key,
+    ):
+        exchange_client = (
+            public_token_exchange_client if client_kind == "public" else None
+        )
+        with patch(
+            "fence.oidc.token_exchange.subject_handlers.validate_jwt"
+        ) as mock_validate_jwt:
+            response = exchange(
+                client,
+                exchange_client,
+                subject_token=make_passport(kid, rsa_private_key),
+                subject_token_type=TOKEN_TYPE_JWT,
+            )
+        assert response.status_code == 401, response.json
+        assert response.json["error"] == "invalid_client"
+        # rejected before the passport was even looked at
+        assert not mock_validate_jwt.called
+
+    def test_handler_accepts_public_client(
+        self, client, public_token_exchange_client, client_rule_handler
+    ):
+        client_rule_handler.token_endpoint_auth_methods = [ClientAuthType.none.value]
+        response = exchange(
+            client,
+            public_token_exchange_client,
+            subject_token="an-opaque-token",
+            subject_token_type=FAKE_TOKEN_TYPE,
+        )
+        assert response.status_code == 200, response.json
+
+        (validate_client,) = client_rule_handler.validate_clients
+        assert validate_client.client_id == public_token_exchange_client["client_id"]
+        claims = jwt.decode(
+            response.json["access_token"],
+            options={"verify_signature": False},
+            algorithms=["RS256"],
+        )
+        assert claims["azp"] == public_token_exchange_client["client_id"]
+
+    def test_handler_allows_no_client(self, client, no_client_handler):
+        response = exchange(
+            client,
+            None,
+            subject_token="an-opaque-token",
+            subject_token_type=FAKE_TOKEN_TYPE,
+        )
+        assert response.status_code == 200, response.json
+        assert no_client_handler.validate_clients == [None]
+        # bounded by the issuer's allowed_scopes, with no client to bound it
+        assert sorted(response.json["scope"].split(" ")) == ["openid", "user"]
+        claims = jwt.decode(
+            response.json["access_token"],
+            options={"verify_signature": False},
+            algorithms=["RS256"],
+        )
+        assert claims["azp"] == ""
+
+    def test_failed_client_authentication_is_not_treated_as_no_client(
+        self, client, token_exchange_client, no_client_handler
+    ):
+        response = exchange(
+            client,
+            {**token_exchange_client, "client_secret": "not-the-secret"},
+            subject_token="an-opaque-token",
+            subject_token_type=FAKE_TOKEN_TYPE,
+        )
+        assert response.status_code == 401, response.json
+        assert response.json["error"] == "invalid_client"
+        assert no_client_handler.validate_clients == []
+
+    def test_no_client_rejected_by_allowed_clients(
+        self, client, token_exchange_config, token_exchange_client, no_client_handler
+    ):
+        token_exchange_config["allowed_subject_token_issuers"][TEST_ISSUER][
+            "allowed_clients"
+        ] = [token_exchange_client["client_id"]]
+        response = exchange(
+            client,
+            None,
+            subject_token="an-opaque-token",
+            subject_token_type=FAKE_TOKEN_TYPE,
+        )
+        assert response.status_code == 400, response.json
+        assert response.json["error"] == "unauthorized_client"
+        assert no_client_handler.validate_clients == []
+
+    def test_no_client_without_issuer_scopes_rejected(
+        self, client, token_exchange_config, no_client_handler
+    ):
+        """
+        Tests that with no client and no allowed_scopes for the issuer, nothing
+        bounds the scope, so nothing is granted.
+        """
+        token_exchange_config["allowed_subject_token_issuers"][TEST_ISSUER].pop(
+            "allowed_scopes"
+        )
+        response = exchange(
+            client,
+            None,
+            subject_token="an-opaque-token",
+            subject_token_type=FAKE_TOKEN_TYPE,
+        )
+        assert response.status_code == 400, response.json
+        assert response.json["error"] == "invalid_scope"
 
 
 class TestIssuerKeyResolution:

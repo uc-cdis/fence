@@ -230,7 +230,6 @@ class FenceConfig(Config):
         self._validate_token_exchange(
             self._configs.get("TOKEN_EXCHANGE") or {},
             self._configs.get("GA4GH_VISA_ISSUER_ALLOWLIST") or [],
-            self._configs.get("BASE_URL"),
             access_token_expires_in=self._configs.get("ACCESS_TOKEN_EXPIRES_IN"),
         )
 
@@ -238,16 +237,18 @@ class FenceConfig(Config):
     def _validate_token_exchange(
         token_exchange,
         visa_issuer_allowlist,
-        base_url,
         access_token_expires_in,
     ):
         """
         Validate the token exchange configuration.
 
+        This Fence instance's own BASE_URL may be an allowed issuer: the grant
+        keeps a token issued for a Fence-issued subject token from outliving it
+        (see ``RequestedTokenHandler.may_outlive_fence_subject_token``).
+
         Args:
             token_exchange (dict): the TOKEN_EXCHANGE configuration
             visa_issuer_allowlist (list): GA4GH_VISA_ISSUER_ALLOWLIST
-            base_url (str): this Fence instance's BASE_URL
             access_token_expires_in (int): ACCESS_TOKEN_EXPIRES_IN, which no
                 exchanged token outlives
         """
@@ -274,14 +275,6 @@ class FenceConfig(Config):
                 raise TypeError(
                     f"Expected the TOKEN_EXCHANGE policy for issuer '{issuer}' to be "
                     "a dictionary."
-                )
-
-            if issuer == base_url:
-                raise Exception(
-                    f"TOKEN_EXCHANGE.allowed_subject_token_issuers contains this "
-                    f"Fence instance ('{issuer}'). Allowing Fence to exchange its own "
-                    "tokens would let a client extend access indefinitely without "
-                    "re-authenticating."
                 )
 
             subject_token_types = policy.get("allowed_subject_token_types") or []

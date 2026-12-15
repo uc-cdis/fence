@@ -36,11 +36,17 @@ policy for its tokens, and is required when the grant is enabled. Everything,
 including which token types may be exchanged, is decided per issuer: there are
 no instance-wide settings.
 
-This list is deliberately **not** `GA4GH_VISA_ISSUER_ALLOWLIST`, which contains
-this Fence instance's own `BASE_URL`. Reusing it would let a client exchange a
-Fence-issued passport for a fresh Fence token indefinitely, sidestepping the
-refresh token lifetime. Fence refuses to start if its own `BASE_URL` appears
-here.
+This list is separate from `GA4GH_VISA_ISSUER_ALLOWLIST`: trusting an issuer's
+visas does not mean letting its tokens be exchanged.
+
+This Fence instance's own `BASE_URL` may be listed. A token Fence issues for a
+subject token it issued itself expires no later than that subject token. A Fence
+access token always does; another requested token type can opt out (see
+[Supporting a new token type](#supporting-a-new-token-type)). Without that bound,
+a client could exchange a Fence token for a fresh one again and again, extending
+access indefinitely without re-authenticating. No subject token type Fence
+accepts today is one that Fence issues (Fence does not issue passports), so
+listing `BASE_URL` does not yet allow any exchange.
 
 Passports from an issuer are only usable if the issuer is *also* in
 `GA4GH_VISA_ISSUER_ALLOWLIST`, since that is what the visa validation inside the
@@ -78,8 +84,11 @@ fence-create client-modify --client my-exchange-client \
   --grant-types urn:ietf:params:oauth:grant-type:token-exchange --append
 ```
 
-The client must be confidential. `client_secret_basic` and `client_secret_post`
-are accepted; a public client cannot use this grant.
+Which clients may exchange a token depends on its subject token type (see
+[Supporting a new token type](#supporting-a-new-token-type)). A passport can
+only be exchanged by a confidential client, authenticating with
+`client_secret_basic` or `client_secret_post`; a public client cannot exchange
+one.
 
 An exchanged token names the client in its `azp` claim, and Arborist authorizes
 it only for what both the user *and* the client may access. Give the client
@@ -162,10 +171,26 @@ added.
   side effects), `validate` (no side effects), and `exchange` (side effects
   such as syncing authorization; resolves the Fence user, the time by which the
   issued token must expire, and optionally a narrower set of scopes).
+
+  The handler also decides which clients may exchange its tokens. By default
+  only a confidential client may. Set `token_endpoint_auth_methods` to accept
+  other authentication methods, such as `none` for public clients, and set
+  `client_required = False` to accept a request with no client at all. The
+  issued token then names no client, so with no client the issuer's
+  `allowed_scopes` is what bounds its scope, and the exchange is refused if the
+  issuer does not set it. Credentials that are sent must still authenticate.
+  `validate` receives the client, or None. If the subject token was issued to a
+  particular client, such as a refresh token's `azp`, check there that this is
+  that client.
 - A **requested token handler** (`RequestedTokenHandler`) answers: how should
   Fence encode the accepted exchange as the token the client asked for? It
   implements `issue`, and is handed the user, client, granted scope and
-  already-clamped lifetime.
+  already-clamped lifetime. If this Fence issued the subject token, the grant
+  clamps that lifetime to the subject token's own expiration. Set
+  `may_outlive_fence_subject_token` to opt out only for a token that cannot be
+  used to get more Fence tokens. The grant ignores it for Fence access tokens
+  (`urn:ietf:params:oauth:token-type:access_token`), and any other type that
+  issues Fence access tokens, such as task tokens, must leave it unset.
 
 To add a type:
 

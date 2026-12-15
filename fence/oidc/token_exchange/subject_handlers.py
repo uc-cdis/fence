@@ -39,6 +39,9 @@ class JWTSubjectTokenHandler(SubjectTokenHandler):
     """
     Handle a subject token that is a GA4GH passport, sent as either the generic
     JWT type or the GA4GH passport type. Other JWTs are not exchanged.
+
+    Only a confidential client may exchange a passport (the default client
+    rule).
     """
 
     def resolve_issuer(self, subject_token):
@@ -48,7 +51,7 @@ class JWTSubjectTokenHandler(SubjectTokenHandler):
             logger.info(f"Could not read 'iss' from subject token: {exc}")
             raise InvalidRequestError("'subject_token' is not a valid JWT")
 
-    def validate(self, subject_token, subject_token_type, issuer):
+    def validate(self, subject_token, subject_token_type, issuer, client):
         """
         Validate the subject token as a GA4GH passport from ``issuer``.
 

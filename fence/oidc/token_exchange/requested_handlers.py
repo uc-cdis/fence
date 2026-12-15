@@ -18,7 +18,10 @@ class AccessTokenRequestedTokenHandler(RequestedTokenHandler):
     """
 
     def issue(self, user, client, scope, expires_in):
-        validate_scopes(scope, client)
+        # with no client, the grant has already bounded the scope by the
+        # issuer's policy
+        if client:
+            validate_scopes(scope, client)
 
         db_session = flask.current_app.scoped_session()
         if user not in db_session:
@@ -34,7 +37,7 @@ class AccessTokenRequestedTokenHandler(RequestedTokenHandler):
             user=user,
             expires_in=expires_in,
             scopes=scope,
-            client_id=client.client_id,
+            client_id=client.client_id if client else None,
             linked_google_email=get_linked_google_account_email(user.id),
         ).token
 

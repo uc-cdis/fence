@@ -1,5 +1,7 @@
 from abc import ABC, abstractmethod
 
+from fence.models import ClientAuthType
+
 TOKEN_TYPE_ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
 TOKEN_TYPE_JWT = "urn:ietf:params:oauth:token-type:jwt"
 TOKEN_TYPE_GA4GH_PASSPORT = "urn:ga4gh:params:oauth:token-type:passport"
@@ -74,7 +76,25 @@ class SubjectTokenHandler(ABC):
     The grant calls ``resolve_issuer`` and ``validate`` while validating the
     request, and ``exchange`` only once the request is accepted, so that a
     rejected request has no side effects.
+
+    Which clients may exchange the handler's tokens is up to the handler. The
+    defaults accept confidential clients only.
+
+    Attributes:
+        token_endpoint_auth_methods (list): the client authentication methods
+            (``ClientAuthType`` values) a client may use. Add
+            ``ClientAuthType.none.value`` to also accept public clients.
+        client_required (bool): whether the request must come from a client.
+            If False, a request with no client credentials goes ahead with no
+            client, and the issued token names none. Credentials that are sent
+            must still be valid.
     """
+
+    token_endpoint_auth_methods = [
+        ClientAuthType.basic.value,
+        ClientAuthType.post.value,
+    ]
+    client_required = True
 
     @abstractmethod
     def resolve_issuer(self, subject_token):
@@ -91,7 +111,7 @@ class SubjectTokenHandler(ABC):
         """
 
     @abstractmethod
-    def validate(self, subject_token, subject_token_type, issuer):
+    def validate(self, subject_token, subject_token_type, issuer, client):
         """
         Verify ``subject_token`` and establish the identity it carries.
 
@@ -102,6 +122,11 @@ class SubjectTokenHandler(ABC):
             issuer (str): the issuer ``resolve_issuer`` returned, already
                 checked against ``TOKEN_EXCHANGE.allowed_subject_token_issuers``.
                 Only accept a token that verifiably comes from this issuer.
+            client (fence.models.Client): the client, already authenticated
+                as ``token_endpoint_auth_methods`` allows, or None if there is
+                none and ``client_required`` is False. If the subject token was
+                issued to a particular client (such as a refresh token's
+                ``azp``), check here that this is that client.
 
         Return:
             ValidatedSubjectToken
@@ -131,7 +156,20 @@ class SubjectTokenHandler(ABC):
 class RequestedTokenHandler(ABC):
     """
     Issues one ``requested_token_type``.
+
+    Attributes:
+        may_outlive_fence_subject_token (bool): whether the issued token may
+            expire after a subject token that this Fence instance issued. Leave
+            this False for any token that can be used to get more Fence tokens,
+            including any type that issues Fence access tokens (such as task
+            tokens): otherwise a client could exchange a Fence token for a
+            longer-lived one again and again, extending access indefinitely
+            without re-authenticating. The grant ignores it for
+            ``TOKEN_TYPE_ACCESS_TOKEN``, which never outlives a Fence subject
+            token.
     """
+
+    may_outlive_fence_subject_token = False
 
     @abstractmethod
     def issue(self, user, client, scope, expires_in):
@@ -140,7 +178,8 @@ class RequestedTokenHandler(ABC):
 
         Args:
             user (fence.models.User): the user the issued token acts as
-            client (fence.models.Client): the authenticated client
+            client (fence.models.Client): the authenticated client, or None
+                if the subject token handler allowed a request with no client
             scope (list): the granted scopes
             expires_in (int): the issued token's lifetime in seconds, already
                 clamped

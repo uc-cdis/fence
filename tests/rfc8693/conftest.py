@@ -101,6 +101,26 @@ def token_exchange_client(db_session):
 
 
 @pytest.fixture(scope="function")
+def public_token_exchange_client(db_session):
+    """
+    A public client (no secret) registered for the token exchange grant.
+    """
+    client_id = "test-token-exchange-public-client-id"
+    db_session.add(
+        Client(
+            client_id=client_id,
+            allowed_scopes=CLIENT_SCOPES,
+            description="",
+            is_confidential=False,
+            name="test-token-exchange-public-client",
+            grant_types=[TOKEN_EXCHANGE_GRANT],
+        )
+    )
+    db_session.commit()
+    return {"client_id": client_id}
+
+
+@pytest.fixture(scope="function")
 def rotated_token_exchange_client(db_session, token_exchange_client):
     """
     New credentials for ``token_exchange_client``, as created by

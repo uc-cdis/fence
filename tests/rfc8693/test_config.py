@@ -34,7 +34,6 @@ def validate(token_exchange, visa_issuer_allowlist=(TEST_ISSUER,)):
     FenceConfig._validate_token_exchange(
         token_exchange,
         list(visa_issuer_allowlist),
-        BASE_URL,
         access_token_expires_in=ACCESS_TOKEN_EXPIRES_IN,
     )
 
@@ -118,12 +117,15 @@ def test_every_issuer_is_validated(token_exchange):
         )
 
 
-def test_own_issuer_rejected(token_exchange):
+def test_own_issuer_allowed(token_exchange):
+    """
+    Tests this Fence instance may list itself as an issuer. The grant, not the
+    configuration, keeps its tokens from being exchanged for longer-lived ones.
+    """
     token_exchange["allowed_subject_token_issuers"][BASE_URL] = copy.deepcopy(
         VALID_CONFIG["allowed_subject_token_issuers"][TEST_ISSUER]
     )
-    with pytest.raises(Exception, match="this Fence instance"):
-        validate(token_exchange, visa_issuer_allowlist=(TEST_ISSUER, BASE_URL))
+    validate(token_exchange, visa_issuer_allowlist=(TEST_ISSUER, BASE_URL))
 
 
 def test_issuer_policy_requires_openid(token_exchange, policy):
