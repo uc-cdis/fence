@@ -14,7 +14,9 @@ class CilogonOauth2Client(Oauth2ClientBase):
         super(CilogonOauth2Client, self).__init__(
             settings,
             logger,
-            scope=settings.get("scope") or "openid email profile",
+            # `org.cilogon.userinfo` is needed to get the `idp` claim (the upstream
+            # IdP the user logged in with), see `get_auth_info`
+            scope=settings.get("scope") or "openid email profile org.cilogon.userinfo",
             idp="CILogon",
             HTTP_PROXY=HTTP_PROXY,
         )
