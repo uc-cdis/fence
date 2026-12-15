@@ -62,8 +62,13 @@ CILOGON_IDP_DISCOVERY = {
 }
 
 
-def get_cilogon_idp_discovery():
+def get_cilogon_idp_discovery() -> dict:
     """
+    Get the settings used to fetch the list of upstream IdPs available through CILogon.
+
+    Args:
+        None. Reads `OPENID_CONNECT.cilogon.idp_discovery` from the config.
+
     Returns:
         dict: CILogon IdP discovery settings `{url, format}`: the values set in
             `OPENID_CONNECT.cilogon.idp_discovery`, and the `CILOGON_IDP_DISCOVERY`

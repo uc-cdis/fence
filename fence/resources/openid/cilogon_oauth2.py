@@ -1,3 +1,5 @@
+from typing import Optional
+
 import flask
 
 from fence.config import config
@@ -5,10 +7,18 @@ from fence.errors import Forbidden
 from .idp_oauth2 import Oauth2ClientBase
 
 
-def is_hidden_cilogon_idp(upstream_idp):
+def is_hidden_cilogon_idp(upstream_idp: Optional[str]) -> bool:
     """
-    Whether `upstream_idp` (a CILogon EntityID: SAML entityID or OIDC issuer) is
-    listed in the `HIDE_IDPS` config and must not be allowed to log in.
+    Check whether a CILogon upstream IdP is listed in the `HIDE_IDPS` config and
+    must not be allowed to log in.
+
+    Args:
+        upstream_idp (Optional[str]): CILogon EntityID of the upstream IdP (a SAML
+            entityID or an OIDC issuer).
+            None or "" if no upstream IdP was specified.
+
+    Returns:
+        bool: True if `upstream_idp` is set and listed in `HIDE_IDPS`, False otherwise
     """
     return bool(upstream_idp) and upstream_idp in (config.get("HIDE_IDPS") or [])
 
