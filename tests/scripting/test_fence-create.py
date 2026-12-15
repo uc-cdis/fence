@@ -1842,30 +1842,33 @@ def test_modify_client_action_replace_grant_types(db_session):
     assert not client.check_grant_type(GrantType.code.value)
 
 
-@pytest.mark.parametrize(
-    "client_kwargs, grant_type, error",
-    [
-        ({}, "not-a-grant-type", "not in supported types"),
-        (
-            {"is_confidential": False},
-            GrantType.token_exchange.value,
-            "requires a confidential client",
-        ),
-    ],
-)
-def test_modify_client_action_rejects_grant_types(
-    db_session, client_kwargs, grant_type, error
-):
+def test_modify_client_action_rejects_unsupported_grant_type(db_session):
     """
-    A grant type that is unsupported, or that the client cannot use, is
-    rejected. The error is raised before anything is committed.
+    An unsupported grant type is rejected before anything is committed.
     """
-    _add_client(db_session, "testid", "test123", **client_kwargs)
+    _add_client(db_session, "testid", "test123")
 
-    with pytest.raises(ValueError, match=error):
+    with pytest.raises(ValueError, match="not in supported types"):
         modify_client_action(
-            db_session, "test123", grant_types=[grant_type], append=True
+            db_session, "test123", grant_types=["not-a-grant-type"], append=True
         )
+
+
+def test_modify_client_action_token_exchange_for_public_client(db_session):
+    """
+    A public client can be given the token exchange grant, as at creation:
+    which clients may exchange a token is up to its subject token handler.
+    """
+    client = _add_client(db_session, "testid", "test123", is_confidential=False)
+
+    modify_client_action(
+        db_session,
+        "test123",
+        grant_types=[GrantType.token_exchange.value],
+        append=True,
+    )
+
+    assert client.check_grant_type(GrantType.token_exchange.value)
 
 
 def test_modify_client_action_authorization_code_requires_redirect_urls(

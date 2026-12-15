@@ -205,13 +205,8 @@ def _validate_client_grant_types(client, grant_types, metadata):
                 "Redirect URL(s) are required for the 'authorization_code' grant"
             )
 
-    # the token exchange grant only accepts client_secret_basic and
-    # client_secret_post, so a public client could never use it
-    if GrantType.token_exchange.value in added and client.is_confidential is False:
-        raise ValueError(
-            f"The '{GrantType.token_exchange.value}' grant requires a confidential "
-            "client; this client is public"
-        )
+    # token exchange is not limited to confidential clients here: which
+    # clients may exchange a token is up to its subject token handler
 
 
 def create_client_action(

@@ -90,13 +90,13 @@ only be exchanged by a confidential client, authenticating with
 `client_secret_basic` or `client_secret_post`; a public client cannot exchange
 one.
 
-An exchanged token names the client in its `azp` claim, and Arborist authorizes
-it only for what both the user *and* the client may access. Give the client
-Arborist policies (defined in the user.yaml) with `--policies`, which
-`fence-create` only registers in Arborist when given `--arborist`. A client with
-no policies gets tokens that pass no Arborist check, whatever the passport
-grants. `/user/user` still lists everything the user can access, since it
-reports the user's access rather than the token's.
+An exchanged token behaves just like an access token a client gets through a
+normal OIDC flow. In Gen3, that means both the user *and* the client must have
+permission for whatever action is being taken, so remember to grant the client
+the permissions it needs. Give it policies from the user.yaml with `--policies`
+on `client-create` or `client-modify`. `fence-create` only registers them in
+Arborist when run with `--arborist`, and on `client-modify` they replace the
+client's current policies.
 
 ## Making a request
 

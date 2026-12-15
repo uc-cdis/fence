@@ -76,7 +76,7 @@ Use `--grant-types` to change which OAuth2 grant types the client can use. Witho
 fence-create client-modify --client CLIENT_NAME --grant-types urn:ietf:params:oauth:grant-type:token-exchange --append
 ```
 
-Grant types being added are checked the same way as when a client is created: `authorization_code` requires the client to have a user and redirect URLs, and token exchange requires a confidential client.
+Grant types being added are checked the same way as when a client is created: `authorization_code` requires the client to have a user and redirect URLs. Any client can be given token exchange, but which clients may exchange a given token depends on its type: a passport can only be exchanged by a confidential client.
 
 ### Rotate client credentials
 
