@@ -95,7 +95,10 @@ def test_get_auth_url(mock_get_value_from_discovery_doc, app, oauth2_client):
 )
 @patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
 def test_get_auth_info_success(
-    mock_get_jwt_claims_identity, mock_get_value_from_discovery_doc, cilogon_client
+    mock_get_jwt_claims_identity,
+    mock_get_value_from_discovery_doc,
+    app,
+    cilogon_client,
 ):
     """
     Test that get_auth_info correctly extracts user claims when authentication is successful.
@@ -111,7 +114,8 @@ def test_get_auth_info_success(
         "mock_access_token",
     )
 
-    auth_info = cilogon_client.get_auth_info("mock_code")
+    with app.test_request_context("/login/cilogon/login"):
+        auth_info = cilogon_client.get_auth_info("mock_code")
 
     assert auth_info == {"sub": "mock_user_id"}
     mock_get_value_from_discovery_doc.assert_any_call(
@@ -128,7 +132,7 @@ def test_get_auth_info_success(
 
 
 @patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
-def test_get_auth_info_missing_sub(mock_get_jwt_claims_identity, cilogon_client):
+def test_get_auth_info_missing_sub(mock_get_jwt_claims_identity, app, cilogon_client):
     """
     Test that get_auth_info returns an error when 'sub' claim is missing.
     """
@@ -138,7 +142,8 @@ def test_get_auth_info_missing_sub(mock_get_jwt_claims_identity, cilogon_client)
         "mock_access_token",
     )
 
-    auth_info = cilogon_client.get_auth_info("mock_code")
+    with app.test_request_context("/login/cilogon/login"):
+        auth_info = cilogon_client.get_auth_info("mock_code")
 
     assert auth_info == {"error": "Can't get user's CILogon sub"}
 
@@ -159,7 +164,7 @@ def test_get_auth_info_exception(mock_get_jwt_claims_identity, cilogon_client):
 
 @patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
 def test_get_auth_info_configured_user_id_field(
-    mock_get_jwt_claims_identity, mock_settings, mock_logger
+    mock_get_jwt_claims_identity, app, mock_settings, mock_logger
 ):
     """
     Test that get_auth_info uses the configured `user_id_field` instead of "sub".
@@ -172,14 +177,15 @@ def test_get_auth_info_configured_user_id_field(
         "mock_access_token",
     )
 
-    auth_info = client.get_auth_info("mock_code")
+    with app.test_request_context("/login/cilogon/login"):
+        auth_info = client.get_auth_info("mock_code")
 
     assert auth_info == {"email": "user@example.com", "sub": "mock_user_id"}
 
 
 @patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
 def test_get_auth_info_configured_user_id_field_missing(
-    mock_get_jwt_claims_identity, mock_settings, mock_logger
+    mock_get_jwt_claims_identity, app, mock_settings, mock_logger
 ):
     """
     Test that get_auth_info returns an error when the configured `user_id_field`
@@ -193,7 +199,8 @@ def test_get_auth_info_configured_user_id_field_missing(
         "mock_access_token",
     )
 
-    auth_info = client.get_auth_info("mock_code")
+    with app.test_request_context("/login/cilogon/login"):
+        auth_info = client.get_auth_info("mock_code")
 
     assert auth_info == {"error": "Can't get user's CILogon email"}
 
@@ -240,7 +247,8 @@ def test_cilogon_get_auth_url_idphint(
 ):
     """
     Test that CilogonOauth2Client.get_auth_url forwards the `idp` query parameter
-    to CILogon as `idphint`, and stores it in the session.
+    to CILogon as `idphint`, and does not store it in the session: the IdP recorded
+    in audit logs and metrics only comes from the `idp` claim at callback.
     """
     import flask
 
@@ -257,12 +265,14 @@ def test_cilogon_get_auth_url_idphint(
         with app.test_request_context(f"/login/cilogon?{query_string}"):
             auth_url = cilogon_client.get_auth_url()
             session_upstream_idp = flask.session.get("upstream_idp")
+            session_shib_idp = flask.session.get("shib_idp")
 
     assert auth_url == "https://mock-auth-url.com"
     cilogon_client.session.create_authorization_url.assert_called_once_with(
         "https://cilogon.org/authorize", prompt="login", **expected_extra_params
     )
-    assert session_upstream_idp == expected_extra_params.get("idphint")
+    assert session_upstream_idp is None
+    assert session_shib_idp is None
 
 
 @patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
@@ -294,7 +304,8 @@ def test_get_auth_info_allowed_idp(
 ):
     """
     Test that get_auth_info allows an IdP not listed in HIDE_IDPS, and stores the
-    IdP the user actually logged in with in the session.
+    IdP the user actually logged in with in the session as `upstream_idp`, so that
+    audit logs and metrics record idp=cilogon, fence_idp=<EntityID>, shib_idp=None.
     """
     import flask
     from fence.config import config
@@ -309,6 +320,7 @@ def test_get_auth_info_allowed_idp(
     with app.test_request_context("/login/cilogon/login"):
         auth_info = cilogon_client.get_auth_info("mock_code")
         assert flask.session.get("upstream_idp") == "urn:mace:incommon:uchicago.edu"
+        assert flask.session.get("shib_idp") is None
 
     assert auth_info == {"sub": "mock_user_id"}
 
@@ -351,3 +363,80 @@ def test_cilogon_login_hidden_idp_forbidden(app, client, monkeypatch):
 
     assert r.status_code == 403, r.data
     app.cilogon_client.get_auth_url.assert_not_called()
+
+
+@patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
+def test_get_auth_info_does_not_record_hinted_or_stale_idp(
+    mock_get_jwt_claims_identity, app, client, monkeypatch, cilogon_client
+):
+    """
+    Test that when CILogon does not return the `idp` claim, the IdP recorded for the
+    login is empty: not the `idphint` requested when the login started (the user may
+    have picked another IdP on the CILogon page), and not values left in the session
+    by an earlier login.
+    """
+    import flask
+    from fence.config import config
+
+    monkeypatch.setitem(config, "HIDE_IDPS", [])
+    cilogon_client.session = MagicMock()
+    cilogon_client.session.create_authorization_url.return_value = (
+        "https://mock-auth-url.com",
+        None,
+    )
+    mock_get_jwt_claims_identity.return_value = (
+        {"sub": "mock_user_id"},
+        "mock_refresh_token",
+        "mock_access_token",
+    )
+
+    with app.test_request_context(
+        "/login/cilogon?idp=urn%3Amace%3Aincommon%3Auchicago.edu"
+    ):
+        # left in the session by an earlier login through Fence multi-tenant/Shibboleth
+        flask.session["upstream_idp"] = "shibboleth"
+        flask.session["shib_idp"] = "urn:mace:incommon:osu.edu"
+        with patch.object(
+            cilogon_client,
+            "get_value_from_discovery_doc",
+            side_effect=lambda key, default: default,
+        ):
+            cilogon_client.get_auth_url()
+            auth_info = cilogon_client.get_auth_info("mock_code")
+
+        assert flask.session.get("upstream_idp") is None
+        assert flask.session.get("shib_idp") is None
+
+    assert auth_info == {"sub": "mock_user_id"}
+
+
+@patch("fence.resources.openid.cilogon_oauth2.Oauth2ClientBase.get_jwt_claims_identity")
+def test_cilogon_login_audit_fields(
+    mock_get_jwt_claims_identity, app, monkeypatch, cilogon_client
+):
+    """
+    Test that a CILogon login records idp=cilogon, upstream_idp=<EntityID from the
+    `idp` claim> (registered as `fence_idp` by audit-service) and shib_idp=None in
+    the audit log data, even if a stale `shib_idp` was left in the session.
+    """
+    import flask
+    from fence.blueprints.login.base import prepare_login_log
+    from fence.config import config
+
+    monkeypatch.setitem(config, "HIDE_IDPS", [])
+    mock_get_jwt_claims_identity.return_value = (
+        {"sub": "mock_user_id", "idp": "urn:mace:incommon:uchicago.edu"},
+        "mock_refresh_token",
+        "mock_access_token",
+    )
+
+    with app.test_request_context("/login/cilogon/login"):
+        flask.session["shib_idp"] = "urn:mace:incommon:osu.edu"
+        cilogon_client.get_auth_info("mock_code")
+        flask.g.user = MagicMock(username="test-user", id=1)
+        prepare_login_log("cilogon")
+        audit_data = flask.g.audit_data
+
+    assert audit_data["idp"] == "cilogon"
+    assert audit_data["upstream_idp"] == "urn:mace:incommon:uchicago.edu"
+    assert audit_data["shib_idp"] is None

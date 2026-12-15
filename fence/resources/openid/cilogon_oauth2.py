@@ -52,11 +52,13 @@ class CilogonOauth2Client(Oauth2ClientBase):
             "authorization_endpoint", "https://cilogon.org/authorize"
         )
 
+        # Not stored in the session: the user can log in with a different IdP than
+        # the hinted one, so the IdP logged in audit logs and metrics is only taken
+        # from the `idp` claim in `get_auth_info`
         extra_params = {}
         upstream_idp = flask.request.args.get("idp")
         if upstream_idp:
             extra_params["idphint"] = upstream_idp
-            flask.session["upstream_idp"] = upstream_idp
 
         uri, _ = self.session.create_authorization_url(
             authorization_endpoint, prompt="login", **extra_params
@@ -86,6 +88,14 @@ class CilogonOauth2Client(Oauth2ClientBase):
         # with. CILogon only returns it when the `org.cilogon.userinfo` scope is
         # requested. Check it here because the user may have picked a different IdP
         # on the CILogon page than the one hinted with `idphint`.
+        #
+        # The IdP is stored as `upstream_idp`, which audit logs and login metrics record
+        # (audit-service registers `upstream_idp` as `fence_idp`, so the audit fields
+        # are: idp=cilogon, fence_idp=<EntityID>, shib_idp=None).
+        # Values left in the session by an earlier login are cleared first, so they are
+        # not recorded for this login.
+        flask.session.pop("upstream_idp", None)
+        flask.session.pop("shib_idp", None)
         upstream_idp = claims.get("idp")
         if upstream_idp:
             flask.session["upstream_idp"] = upstream_idp
