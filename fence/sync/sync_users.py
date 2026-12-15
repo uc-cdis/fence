@@ -2009,26 +2009,34 @@ class UserSyncer(object):
             is_revoke_all = True
 
         if not is_revoke_all:
-            success = not to_remove
-            try:
-                if to_remove:
-                    for policy in to_remove:
+            for policy in to_remove:
+                self.logger.info(f"Revoking policy {policy} for user {username}.")
+                try:
+                    revoked = self.arborist_client.revoke_user_policy(
+                        username, policy, raise_on_error=True
+                    )
+                except ArboristError as e:
+                    if e.code in (400, 401):
+                        # 400: the user gets this policy through a group, not a direct grant.
+                        # 401: another authz provider (e.g. GA4GH visas) granted it.
+                        # Revoking all would not remove these policies either, so skip them.
                         self.logger.info(
-                            f"Revoking policy {policy} for user {username}."
+                            f"Not revoking policy {policy} for user {username}: it is assigned "
+                            f"through a group or by another authz provider ({e.code})."
                         )
-                        success = self.arborist_client.revoke_user_policy(
-                            username, policy
-                        )
-            except ArboristError as e:
-                self.logger.error(
-                    f"Could not revoke user {username} policy {policy}: {e}"
-                )
-            if not success:
-                # `revoke_user_policy` returns None in case of error
-                self.logger.error(
-                    f"Could not revoke user {username} policy. Revoking all instead."
-                )
-                is_revoke_all = True
+                        continue
+                    self.logger.error(
+                        f"Could not revoke user {username} policy {policy}: {e}"
+                    )
+                    revoked = False
+                if not revoked:
+                    # Fail secure: fall back to revoking all of the user's policies. If that
+                    # fails too, an exception stops the sync below.
+                    self.logger.error(
+                        f"Could not revoke user {username} policy {policy}. Revoking all instead."
+                    )
+                    is_revoke_all = True
+                    break
 
         if is_revoke_all:
             if (
@@ -2220,7 +2228,6 @@ class UserSyncer(object):
                         username, policy_hash, expires=expires
                     )
             else:
-                policy_ids_to_grant = set()
                 for roles, resources in unique_policies.items():
                     for role in roles:
                         for resource in resources:
@@ -2251,14 +2258,6 @@ class UserSyncer(object):
                                         )
                                     )
                                 self._created_policies.add(policy_id)
-                            policy_ids_to_grant.add(policy_id)
-                self._grant_arborist_policies(
-                    username,
-                    policy_ids_to_grant,
-                    user_yaml=None,
-                    expires=expires,
-                    remove_users_with_no_policies=False,
-                )
 
             if user_yaml:
                 user_yaml_policies = set(user_yaml.policies.get(username, []))
