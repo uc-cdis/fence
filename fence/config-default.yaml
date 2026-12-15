@@ -306,8 +306,9 @@ OPENID_CONNECT:
     # and server FQDN.
     redirect_url: '{{BASE_URL}}/login/cilogon/login/'
     # Add 'org.cilogon.userinfo' to the scope so CILogon returns the 'idp' claim (the
-    # EntityID of the IdP the user logged in with). It is required to enforce HIDE_IDPS
-    # at login; your CILogon client registration must allow this scope.
+    # EntityID of the IdP the user logged in with). It is required to record that IdP
+    # in audit logs and login metrics; your CILogon client registration must allow
+    # this scope.
     scope: 'openid email profile'
     user_id_field: ''  # optional (default "sub"); claims field to get the user_id from
     # If the CILogon option in LOGIN_OPTIONS sets `upstream_idps`, or if HIDE_IDPS is set,
@@ -666,7 +667,6 @@ ITRUST_GLOBAL_LOGOUT: 'https://auth.nih.gov/siteminderagent/smlogout.asp?mode=ni
 # from the CILogon drop down list. Note that setting it turns on the CILogon drop down
 # list (all non-hidden CILogon IdPs) even if the CILogon option sets no `upstream_idps`.
 # Values are IdP entityIDs (for CILogon, the "EntityID" from https://cilogon.org/idplist/).
-# Logins through a hidden CILogon IdP are also rejected by Fence.
 # eg, HIDE_IDPS = ["https://idp.uca.fr/idp/shibboleth", "urn:mace:incommon:osu.edu"]
 HIDE_IDPS: []
 

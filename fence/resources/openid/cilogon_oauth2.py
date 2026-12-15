@@ -1,26 +1,6 @@
-from typing import Optional
-
 import flask
 
-from fence.config import config
-from fence.errors import Forbidden
 from .idp_oauth2 import Oauth2ClientBase
-
-
-def is_hidden_cilogon_idp(upstream_idp: Optional[str]) -> bool:
-    """
-    Check whether a CILogon upstream IdP is listed in the `HIDE_IDPS` config and
-    must not be allowed to log in.
-
-    Args:
-        upstream_idp (Optional[str]): CILogon EntityID of the upstream IdP (a SAML
-            entityID or an OIDC issuer).
-            None or "" if no upstream IdP was specified.
-
-    Returns:
-        bool: True if `upstream_idp` is set and listed in `HIDE_IDPS`, False otherwise
-    """
-    return bool(upstream_idp) and upstream_idp in (config.get("HIDE_IDPS") or [])
 
 
 class CilogonOauth2Client(Oauth2ClientBase):
@@ -86,8 +66,8 @@ class CilogonOauth2Client(Oauth2ClientBase):
 
         # The `idp` claim is the EntityID of the IdP the user actually authenticated
         # with. CILogon only returns it when the `org.cilogon.userinfo` scope is
-        # requested. Check it here because the user may have picked a different IdP
-        # on the CILogon page than the one hinted with `idphint`.
+        # requested. Use it instead of the `idphint` because the user may have picked
+        # a different IdP on the CILogon page than the hinted one.
         #
         # The IdP is stored as `upstream_idp`, which audit logs and login metrics record
         # (audit-service registers `upstream_idp` as `fence_idp`, so the audit fields
@@ -99,16 +79,6 @@ class CilogonOauth2Client(Oauth2ClientBase):
         upstream_idp = claims.get("idp")
         if upstream_idp:
             flask.session["upstream_idp"] = upstream_idp
-            if is_hidden_cilogon_idp(upstream_idp):
-                raise Forbidden(
-                    f"Login through identity provider '{upstream_idp}' is not allowed"
-                )
-        elif config.get("HIDE_IDPS"):
-            self.logger.warning(
-                "HIDE_IDPS is configured but the CILogon 'idp' claim is missing, so "
-                "the upstream IdP cannot be checked. Add 'org.cilogon.userinfo' to "
-                "'OPENID_CONNECT.cilogon.scope' to enforce HIDE_IDPS at login."
-            )
 
         if claims.get(user_id_field):
             return {
