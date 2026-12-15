@@ -305,11 +305,10 @@ OPENID_CONNECT:
     # sure to include the FULL url for this deployment, including the https:// scheme
     # and server FQDN.
     redirect_url: '{{BASE_URL}}/login/cilogon/login/'
-    # Add 'org.cilogon.userinfo' to the scope so CILogon returns the 'idp' claim (the
-    # EntityID of the IdP the user logged in with). It is required to record that IdP
-    # in audit logs and login metrics; your CILogon client registration must allow
-    # this scope.
-    scope: 'openid email profile'
+    # 'org.cilogon.userinfo' makes CILogon return the 'idp' claim, which Fence records in audit logs
+    # The CILogon client registration must allow this scope; if it does not, remove it from Fence config,
+    # but the upstream IdP will not be recorded in this case.
+    scope: 'openid email profile org.cilogon.userinfo'
     user_id_field: ''  # optional (default "sub"); claims field to get the user_id from
     # If the CILogon option in LOGIN_OPTIONS sets `upstream_idps`, or if HIDE_IDPS is set,
     # the IdP list is fetched from `idp_discovery.url` and `/login` returns one URL
