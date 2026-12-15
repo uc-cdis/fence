@@ -3,7 +3,11 @@ from urllib.parse import urlencode
 import pytest
 
 from fence.config import config
-from fence.blueprints.login import get_all_upstream_idps, UPSTREAM_IDP_CACHE
+from fence.blueprints.login import (
+    get_all_upstream_idps,
+    get_cilogon_idp_discovery,
+    UPSTREAM_IDP_CACHE,
+)
 
 
 def test_get_all_upstream_idps(get_all_upstream_idps_data_patcher):
@@ -378,18 +382,66 @@ def test_cilogon_login_without_upstream_idps_or_hide_idps(
     assert not UPSTREAM_IDP_CACHE.has(CILOGON_CACHE_KEY)
 
 
-def test_cilogon_idp_discovery_is_not_configurable(
-    client, monkeypatch, cilogon_idp_discovery
+@pytest.mark.parametrize(
+    "configured_idp_discovery, expected_url, expected_format",
+    [
+        # omitted: both defaults
+        (None, CILOGON_IDP_LIST_URL, "cilogon-json"),
+        ({}, CILOGON_IDP_LIST_URL, "cilogon-json"),
+        # empty values: defaults
+        ({"url": "", "format": ""}, CILOGON_IDP_LIST_URL, "cilogon-json"),
+        # only `url` set: default `format`
+        (
+            {"url": "https://test.cilogon.org/idplist/"},
+            "https://test.cilogon.org/idplist/",
+            "cilogon-json",
+        ),
+        # both set
+        (
+            {"url": "https://test.cilogon.org/idplist/", "format": "cilogon-json"},
+            "https://test.cilogon.org/idplist/",
+            "cilogon-json",
+        ),
+    ],
+)
+def test_get_cilogon_idp_discovery(
+    monkeypatch, configured_idp_discovery, expected_url, expected_format
 ):
     """
-    `OPENID_CONNECT.cilogon.idp_discovery` is ignored: it does not enable IdP
-    discovery for the plain CILogon option, nor change the IdP list URL.
+    `OPENID_CONNECT.cilogon.idp_discovery` keys override the CILogon defaults, and
+    omitted or empty keys fall back to the defaults.
     """
+    if configured_idp_discovery is None:
+        monkeypatch.delitem(
+            config["OPENID_CONNECT"]["cilogon"], "idp_discovery", raising=False
+        )
+    else:
+        monkeypatch.setitem(
+            config["OPENID_CONNECT"]["cilogon"],
+            "idp_discovery",
+            configured_idp_discovery,
+        )
+
+    assert get_cilogon_idp_discovery() == {
+        "url": expected_url,
+        "format": expected_format,
+    }
+
+
+def test_cilogon_idp_discovery_from_config(client, monkeypatch, cilogon_idp_discovery):
+    """
+    The CILogon IdP list is fetched from `OPENID_CONNECT.cilogon.idp_discovery.url`
+    when it is configured, but configuring it does not turn the plain CILogon option
+    into a list of IdPs.
+    """
+    import fence.blueprints.login
+
+    test_idp_list_url = "https://test.cilogon.org/idplist/"
     monkeypatch.setitem(config, "HIDE_IDPS", [])
     monkeypatch.setitem(
         config["OPENID_CONNECT"]["cilogon"],
         "idp_discovery",
-        {"url": "https://generic_mdq_discovery/get-all-idps", "format": "xml-mdq-v1.0"},
+        {"url": test_idp_list_url},
     )
 
     login_url = config["BASE_URL"].rstrip("/") + "/login/cilogon"
@@ -402,6 +454,11 @@ def test_cilogon_idp_discovery_is_not_configurable(
     ) == sorted(
         ["University of Chicago", "Ohio State University", "Google", "Example Org"]
     )
+    fetched_urls = [
+        call.args[0] for call in fence.blueprints.login.fetch_url_data.call_args_list
+    ]
+    assert test_idp_list_url in fetched_urls
+    assert CILOGON_IDP_LIST_URL not in fetched_urls
 
 
 def test_cilogon_upstream_idp_in_hide_idps_is_excluded(

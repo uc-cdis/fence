@@ -54,11 +54,28 @@ logger = get_logger(__name__)
 
 UPSTREAM_IDP_CACHE = SimpleCache(default_timeout=86400)  # cached for 24h
 
-# IdP discovery settings for CILogon
+# Default IdP discovery settings for CILogon. Each key can be overridden in
+# `OPENID_CONNECT.cilogon.idp_discovery`, e.g. to use test.cilogon.org's IdP list.
 CILOGON_IDP_DISCOVERY = {
     "url": "https://cilogon.org/idplist/",
     "format": "cilogon-json",
 }
+
+
+def get_cilogon_idp_discovery():
+    """
+    Returns:
+        dict: CILogon IdP discovery settings `{url, format}`: the values set in
+            `OPENID_CONNECT.cilogon.idp_discovery`, and the `CILOGON_IDP_DISCOVERY`
+            defaults for the keys that are omitted or empty.
+    """
+    configured = (
+        config["OPENID_CONNECT"].get(CILOGON_IDP_NAME, {}).get("idp_discovery") or {}
+    )
+    return {
+        key: configured.get(key) or default
+        for key, default in CILOGON_IDP_DISCOVERY.items()
+    }
 
 
 # Mapping from IdP ID to the name in the URL on the blueprint (see below).
@@ -181,7 +198,7 @@ def get_provider_info(login_details):
         # an IdP on the CILogon page. With `HIDE_IDPS` and no `upstream_idps`, all the
         # CILogon IdPs that are not hidden are listed.
         if requested_upstream_idps or hide_idps_list:
-            discovery_details = CILOGON_IDP_DISCOVERY
+            discovery_details = get_cilogon_idp_discovery()
             requested_upstream_idps = requested_upstream_idps or "*"
         else:
             discovery_details = {}

@@ -311,9 +311,13 @@ OPENID_CONNECT:
     scope: 'openid email profile'
     user_id_field: ''  # optional (default "sub"); claims field to get the user_id from
     # If the CILogon option in LOGIN_OPTIONS sets `upstream_idps`, or if HIDE_IDPS is set,
-    # the IdP list is fetched from https://cilogon.org/idplist/ and `/login` returns one URL
+    # the IdP list is fetched from `idp_discovery.url` and `/login` returns one URL
     # per upstream IdP (filtered by HIDE_IDPS).
     # Otherwise, all CILogon supported IdPs are available
+    # Optional: Omitted or empty keys default to the values below.
+    # idp_discovery:
+    #   url: 'https://cilogon.org/idplist/'
+    #   format: 'cilogon-json'
     # if mock is true, will fake a successful login response for login
     # WARNING: DO NOT ENABLE IN PRODUCTION (for testing purposes only)
     mock: false
