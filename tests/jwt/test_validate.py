@@ -105,3 +105,37 @@ def test_supplied_public_key_skips_key_discovery(
         )
 
     assert discovery_attempts == []
+
+
+@pytest.mark.parametrize(
+    "scope, expect_hint",
+    [
+        # RAS passports carry `scope` as a space-separated string
+        ("openid user", False),
+        (["openid", "user"], False),
+        ("", True),
+        ([""], True),
+        (None, True),
+    ],
+)
+def test_scope_hint_only_for_tokens_without_scopes(
+    kid, rsa_private_key, rsa_public_key, scope, expect_hint
+):
+    """
+    Tests that a failed validation suggests checking the OIDC client's scopes
+    only when the token has no scopes, whether `scope` is a list or a string.
+    """
+    claims = default_claims()
+    # fail on audience: an expired token raises an error outside this path
+    claims["aud"] = ["https://some-other-audience.example.com"]
+    if scope is None:
+        claims.pop("scope")
+    else:
+        claims["scope"] = scope
+    token = encode_token(claims, kid, rsa_private_key)
+
+    with pytest.raises(JWTError) as error:
+        validate_jwt(token, scope=None, public_key=rsa_public_key)
+
+    assert "audience" in str(error.value)
+    assert ("configured with scopes" in str(error.value)) == expect_hint

@@ -154,8 +154,13 @@ def validate_jwt(
         unverified_claims = jwt.decode(
             encoded_token, algorithms=["RS256"], options={"verify_signature": False}
         )
-        # TODO If scope is a string and not an array, OIDC client error will always appear
-        if not unverified_claims.get("scope") or "" in unverified_claims["scope"]:
+        # `scope` may be a list or a space-separated string.
+        # A token with no scopes, or an empty one, usually comes from an OIDC
+        # client registered without scopes
+        token_scopes = unverified_claims.get("scope") or []
+        if isinstance(token_scopes, str):
+            token_scopes = token_scopes.split()
+        if not token_scopes or "" in token_scopes:
             msg += "; was OIDC client configured with scopes?"
         raise JWTError(msg)
     if purpose:
