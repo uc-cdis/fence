@@ -447,7 +447,7 @@ def mock_arborist_requests(request):
 
         mocked_method = MagicMock(side_effect=response_for)
         patch_method = mock.patch(
-            "gen3authz.client.arborist.client.httpx.Client.request", mocked_method
+            "gen3authz.client.arborist.client.httpx2.Client.request", mocked_method
         )
 
         patch_method.start()
