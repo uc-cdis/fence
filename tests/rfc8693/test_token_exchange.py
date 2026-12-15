@@ -6,7 +6,7 @@ https://datatracker.ietf.org/doc/html/rfc8693
 
 import re
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import httpx2
 import flask
@@ -1170,6 +1170,45 @@ class TestTokenIssuance:
         # read back from the cache
         for response in responses:
             assert 300 < response.json["expires_in"] <= 400
+
+    def test_passport_txn_logged_for_cached_passport(
+        self,
+        mock_arborist,
+        mock_google_proxy_group,
+        client,
+        token_exchange_config,
+        token_exchange_client,
+        synced_passport,
+        google_proxy_group,
+        kid,
+        rsa_private_key,
+    ):
+        """
+        Tests the passport's own txn, not its visas' txn, is logged at INFO on
+        every exchange, including a second exchange resolved from the passport
+        cache.
+        """
+        mock_google_proxy_group.return_value = google_proxy_group
+        passport_txn = "passport-txn-123"
+        passport = make_passport(
+            kid, rsa_private_key, passport_claims={"txn": passport_txn}
+        )
+
+        with patch("fence.oidc.token_exchange.subject_handlers.logger") as mock_logger:
+            for _ in range(2):
+                response = exchange(
+                    client,
+                    token_exchange_client,
+                    subject_token=passport,
+                    subject_token_type=TOKEN_TYPE_JWT,
+                )
+                assert response.status_code == 200, response.json
+
+        expected = call(
+            f'Token exchange passport txn: "{passport_txn}" '
+            f'(iss "{TEST_ISSUER}", sub "{TEST_SUBJECT}")'
+        )
+        assert mock_logger.info.call_args_list.count(expected) == 2
 
 
 @pytest.fixture(scope="function")

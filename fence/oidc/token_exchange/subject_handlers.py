@@ -86,6 +86,13 @@ class JWTSubjectTokenHandler(SubjectTokenHandler):
                 "Non-GA4GH Passport JWT token exchange is not currently supported"
             )
 
+        # ties the exchange to the passport broker's transaction. Logged here
+        # rather than during the sync, which skips cached passports
+        logger.info(
+            f'Token exchange passport txn: "{claims.get("txn", "")}" '
+            f'(iss "{claims["iss"]}", sub "{claims["sub"]}")'
+        )
+
         token_scopes = claims.get("scope") or []
         if isinstance(token_scopes, str):
             token_scopes = token_scopes.split()
