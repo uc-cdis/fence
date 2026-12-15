@@ -109,8 +109,8 @@ With this policy, `u1` can request a `FOO` task token only with a TTL == 100 sec
 | Layer | Effect |
 |---|---|
 | `ALLOWED_TASK_TOKEN_TYPES` (operator config) | Gates which token types exist on the commons at all |
-| Arborist `create` access on `/services/fence/task-token/{type}` | Gates whether a user can request that type; grants any lifetime up to the operator max (the common case) |
-| Arborist `create` access on `/services/fence/task-token/{type}/{seconds}` | Restricts a specific user to an exact TTL (the uncommon, explicitly-configured case). If this exact value exceeds `MAX_TASK_TOKEN_TTL`, requests via this policy fail outright |
+| Arborist `create` access on `/services/fence/task-token/{type}` (blanket access) | Gates whether a user can request that type; grants any lifetime up to the operator max |
+| Arborist `create` access on `/services/fence/task-token/{type}/{seconds}` (exact-value access) | Restricts a user to an exact TTL. This is the most common case. If this exact value exceeds `MAX_TASK_TOKEN_TTL`, requests via this policy fail outright |
 | `DEFAULT_TASK_TOKEN_TTL[{type}]` (operator config, falls back to `MAX_ACCESS_TOKEN_TTL`) | Lifetime used when `expires_in` is omitted. The user needs access to this lifetime (via blanket or exact-value access) |
 | `MAX_TASK_TOKEN_TTL[{type}]` (operator config, falls back to the default TTL; cannot be lower than it) | Hard ceiling on TTL for unscoped requests — applies unconditionally. For exact-value (time-scoped) grants, exceeding this ceiling causes the request to fail rather than being capped |
 

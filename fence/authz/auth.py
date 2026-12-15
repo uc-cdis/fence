@@ -76,7 +76,7 @@ def check_arborist_auth(resource, method):
     return decorator
 
 
-def get_task_token_ttls(task_token_type: str) -> tuple:
+def get_task_token_ttls(task_token_type: str) -> tuple[int, int]:
     """
     Get the default and max lifetimes (in seconds) configured for a task token type.
 
