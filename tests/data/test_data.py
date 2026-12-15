@@ -1495,7 +1495,7 @@ def test_delete_file_locations(
         "updated_date": "",
     }
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     mock_index_document = mock.patch(
         "fence.blueprints.data.indexd.IndexedFile.index_document", index_document
@@ -1557,7 +1557,7 @@ def test_delete_file_locations_by_uploader(
         "updated_date": "",
     }
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     mock_index_document = mock.patch(
         "fence.blueprints.data.indexd.IndexedFile.index_document", index_document
@@ -1620,7 +1620,7 @@ def test_blank_index_upload_unauthorized(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         # pretend arborist says "no"
@@ -1658,7 +1658,7 @@ def test_blank_index_upload_failed(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         # user is authorized by arborist
@@ -1704,7 +1704,7 @@ def test_blank_index_upload_missing_did(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         # user is authorized by arborist
@@ -1789,7 +1789,7 @@ def test_initialize_multipart_upload(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.init_multipart_upload = MagicMock()
@@ -1847,7 +1847,7 @@ def test_initialize_multipart_upload_with_guid_in_request(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.init_multipart_upload = MagicMock()
@@ -1910,7 +1910,7 @@ def test_initialize_multipart_upload_with_non_existent_guid_in_request(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.init_multipart_upload = MagicMock()
@@ -1949,7 +1949,7 @@ def test_multipart_upload_presigned_url(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.generate_aws_presigned_url_for_part = (
@@ -1998,7 +1998,7 @@ def test_multipart_complete_upload(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.complete_multipart_upload = MagicMock()
@@ -2054,7 +2054,7 @@ def test_initialize_multipart_upload_with_bucket_param(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.init_multipart_upload = MagicMock()
@@ -2112,7 +2112,7 @@ def test_multipart_upload_presigned_url_with_bucket_param(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.generate_aws_presigned_url_for_part = (
@@ -2167,7 +2167,7 @@ def test_multipart_complete_upload_with_bucket_param(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
 
     fence.blueprints.data.indexd.BlankIndex.complete_multipart_upload = MagicMock()

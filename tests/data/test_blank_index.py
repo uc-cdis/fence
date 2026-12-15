@@ -1,6 +1,7 @@
 """
 Test fence.blueprints.data.indexd.BlankIndex
 """
+
 import json
 import uuid
 import copy
@@ -57,7 +58,7 @@ def test_blank_index_upload(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         data_requests.post.return_value = MockResponse(
@@ -101,7 +102,7 @@ def test_blank_index_upload_authz(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         data_requests.post.return_value = MockResponse(
@@ -165,7 +166,7 @@ def test_blank_index_upload_bucket(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         data_requests.post.return_value = MockResponse(
@@ -216,7 +217,7 @@ def test_blank_index_upload_missing_indexd_credentials(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         data_requests.post.return_value = MockResponse(
@@ -278,7 +279,7 @@ def test_blank_index_upload_missing_indexd_credentials_unable_to_load_json(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     with data_requests_mocker as data_requests, arborist_requests_mocker as arborist_requests:
         data_requests.post.return_value = MockResponse(
