@@ -29,7 +29,11 @@ from defusedxml import ElementTree
 import flask
 
 from fence.blueprints.login.base import DefaultOAuth2Login, DefaultOAuth2Callback
-from fence.blueprints.login.cilogon import CilogonLogin, CilogonCallback
+from fence.blueprints.login.cilogon import (
+    CILOGON_IDP_NAME,
+    CilogonLogin,
+    CilogonCallback,
+)
 from fence.blueprints.login.cognito import CognitoLogin, CognitoCallback
 from fence.blueprints.login.fence_login import FenceLogin, FenceCallback
 from fence.blueprints.login.google import GoogleLogin, GoogleCallback
@@ -49,6 +53,34 @@ logger = get_logger(__name__)
 
 
 UPSTREAM_IDP_CACHE = SimpleCache(default_timeout=86400)  # cached for 24h
+
+# Default IdP discovery settings for CILogon. Each key can be overridden in
+# `OPENID_CONNECT.cilogon.idp_discovery`, e.g. to use test.cilogon.org's IdP list.
+CILOGON_IDP_DISCOVERY = {
+    "url": "https://cilogon.org/idplist/",
+    "format": "cilogon-json",
+}
+
+
+def get_cilogon_idp_discovery() -> dict:
+    """
+    Get the settings used to fetch the list of upstream IdPs available through CILogon.
+
+    Args:
+        None. Reads `OPENID_CONNECT.cilogon.idp_discovery` from the config.
+
+    Returns:
+        dict: CILogon IdP discovery settings `{url, format}`: the values set in
+            `OPENID_CONNECT.cilogon.idp_discovery`, and the `CILOGON_IDP_DISCOVERY`
+            defaults for the keys that are omitted or empty.
+    """
+    configured = (
+        config["OPENID_CONNECT"].get(CILOGON_IDP_NAME, {}).get("idp_discovery") or {}
+    )
+    return {
+        key: configured.get(key) or default
+        for key, default in CILOGON_IDP_DISCOVERY.items()
+    }
 
 
 # Mapping from IdP ID to the name in the URL on the blueprint (see below).
@@ -134,7 +166,7 @@ def get_provider_info(login_details):
         "secondary": login_details.get("secondary", False),
     }
 
-    hide_idps_list = config.get("HIDE_IDPS", [])
+    hide_idps_list = config.get("HIDE_IDPS") or []
 
     # [Backwards compatibility for Fence multi-tenant login / Shibboleth legacy configuration]
     # fall back to `fence_idp` if `upstream_idps` is not specified
@@ -151,11 +183,9 @@ def get_provider_info(login_details):
         or requested_upstream_idps == ["shibboleth"]
     ) and "shib_idps" in login_details
     if shib_special_case:
-        """
-        Set `discovery_details` manually because we need to enter the block below even though
-        `idp_discovery` is not configured: the legacy Shibboleth integration uses config
-        `shibboleth_discovery_url` instead of the generic `idp_discovery`.
-        """
+        # Set `discovery_details` manually because we need to enter the block below even though
+        # `idp_discovery` is not configured: the legacy Shibboleth integration uses config
+        # `shibboleth_discovery_url` instead of the generic `idp_discovery`.
         shib_url = (
             config["OPENID_CONNECT"]
             .get(login_details["idp"], {})
@@ -167,6 +197,16 @@ def get_provider_info(login_details):
             )
         discovery_details = {"url": shib_url, "format": "shibboleth"}
         requested_upstream_idps = login_details.get("shib_idps", [])
+    elif login_details["idp"] == CILOGON_IDP_NAME:
+        # CILogon IdP filtering special handling case. This is only enabled when the
+        # login option sets `upstream_idps` ('*' for all the CILogon IdPs); the list is
+        # then filtered by `HIDE_IDPS`. Otherwise this is a plain CILogon login, and the
+        # user picks an IdP on the CILogon page.
+        # Note : setting `HIDE_IDPS` only without also setting `upstream_idps` will not hide any IdPs from the CILogon drop down list.
+        if requested_upstream_idps:
+            discovery_details = get_cilogon_idp_discovery()
+        else:
+            discovery_details = {}
     else:
         discovery_details = (
             config["OPENID_CONNECT"]
@@ -214,6 +254,12 @@ def get_provider_info(login_details):
     elif isinstance(requested_upstream_idps, list) and len(requested_upstream_idps):
         upstream_idps = []
         for requested_upstream_idp in set(requested_upstream_idps):
+            # an IdP that is both requested and hidden is excluded, not an error
+            if requested_upstream_idp in hide_idps_list:
+                logger.warning(
+                    f'Login option "{login_details["name"]}": IdP "{requested_upstream_idp}" has been excluded because it exists in HIDE_IDPS'
+                )
+                continue
             # ensure the requested IdP exists in the list of discovered upstream IdPs
             existing_upstream_idp = next(
                 (
@@ -224,6 +270,13 @@ def get_provider_info(login_details):
                 None,
             )
             if not existing_upstream_idp:
+                # the CILogon IdP list is external and can change, so an IdP missing
+                # from it must not break `/login` for all the login options
+                if login_details["idp"] == CILOGON_IDP_NAME:
+                    logger.warning(
+                        f'Login option "{login_details["name"]}": IdP "{requested_upstream_idp}" has been excluded because it does not exist in the CILogon IdP list'
+                    )
+                    continue
                 raise InternalError(
                     'IdP "{}": requested upstream_idp/shib_idp "{}" does not exist'.format(
                         login_details["name"], requested_upstream_idp
@@ -234,6 +287,10 @@ def get_provider_info(login_details):
         if shib_special_case:
             raise InternalError(
                 f'Login option "{login_details["name"]}" misconfigured: "shib_idps" must be a list or "*", got {requested_upstream_idp}'
+            )
+        if login_details["idp"] == CILOGON_IDP_NAME:
+            raise InternalError(
+                f'Login option "{login_details["name"]}" misconfigured: "LOGIN_OPTIONS.{login_details["name"]}.upstream_idps" must be a list or "*", got {requested_upstream_idps}'
             )
         raise InternalError(
             f'Login option "{login_details["name"]}" misconfigured: because "OPENID_CONNECT.{login_details["idp"]}.idp_discovery" is configured, "LOGIN_OPTIONS.{login_details["name"]}.upstream_idps" must be a list or "*", got {requested_upstream_idps}'
@@ -551,6 +608,28 @@ def get_all_upstream_idps(idp_name: str, discovery_url: str, format: str) -> lis
                 }
             )
         return all_idps
+    elif format == "cilogon-json":
+        """
+        CILogon IdP list, e.g. https://cilogon.org/idplist/. Bare JSON array of:
+        {"EntityID": "...", "OrganizationName": "...", "DisplayName": "...", "RandS": bool}
+        `EntityID` is a SAML entityID or an OIDC issuer, and is the value CILogon accepts
+        as `idphint` and returns in the `idp` claim.
+        """
+        data = fetch_url_data(discovery_url, "json")
+        if not isinstance(data, list):
+            raise InternalError(
+                f"Unable to parse CILogon IdP list received from '{discovery_url}': expected a JSON array"
+            )
+        return [
+            {
+                "idp": entry["EntityID"],
+                "name": entry.get("DisplayName")
+                or entry.get("OrganizationName")
+                or entry["EntityID"],
+            }
+            for entry in data
+            if isinstance(entry, dict) and entry.get("EntityID")
+        ]
     else:
         raise InternalError(
             f"IdP 'OPENID_CONNECT.{idp_name}' misconfigured: idp_discovery.format '{format}' is not supported"

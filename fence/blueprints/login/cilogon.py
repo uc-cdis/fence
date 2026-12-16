@@ -7,6 +7,8 @@ CILOGON_IDP_NAME = "cilogon"
 
 
 class CilogonLogin(DefaultOAuth2Login):
+    """Handle login requests that use CILogon as the identity provider."""
+
     def __init__(self):
         super(CilogonLogin, self).__init__(
             idp_name=CILOGON_IDP_NAME, client=flask.current_app.cilogon_client

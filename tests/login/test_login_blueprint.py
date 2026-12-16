@@ -3,7 +3,11 @@ from urllib.parse import urlencode
 import pytest
 
 from fence.config import config
-from fence.blueprints.login import get_all_upstream_idps, UPSTREAM_IDP_CACHE
+from fence.blueprints.login import (
+    get_all_upstream_idps,
+    get_cilogon_idp_discovery,
+    UPSTREAM_IDP_CACHE,
+)
 
 
 def test_get_all_upstream_idps(get_all_upstream_idps_data_patcher):
@@ -220,3 +224,301 @@ def test_hide_idps_logins(
     # names have been removed
     assert all(name not in new_names for name in expected_hidden_names)
     assert set(new_names) == set(all_names) - set(expected_hidden_names)
+
+
+CILOGON_IDP_LIST_URL = "https://cilogon.org/idplist/"
+CILOGON_CACHE_KEY = "all_cilogon_upstream_idps"
+
+
+@pytest.fixture(scope="function")
+def cilogon_idp_discovery(monkeypatch, get_all_upstream_idps_data_patcher):
+    """
+    Add CILogon login options that set `upstream_idps`, which enables the
+    CILogon IdP discovery. The default "CILogon Login" option from
+    `test-fence-config.yaml` is kept: it does not set `upstream_idps`.
+    """
+    other_login_options = [
+        option for option in config["LOGIN_OPTIONS"] if option["idp"] != "cilogon"
+    ]
+    monkeypatch.setitem(
+        config,
+        "LOGIN_OPTIONS",
+        other_login_options
+        + [
+            {"name": "CILogon Login", "idp": "cilogon"},
+            {
+                "name": "CILogon Login all providers",
+                "idp": "cilogon",
+                "upstream_idps": "*",
+            },
+            {
+                "name": "CILogon Login some providers",
+                "idp": "cilogon",
+                "upstream_idps": [
+                    "urn:mace:incommon:uchicago.edu",
+                    "http://google.com/accounts/o8/id",
+                ],
+            },
+        ],
+    )
+    UPSTREAM_IDP_CACHE.delete(CILOGON_CACHE_KEY)
+    yield
+    UPSTREAM_IDP_CACHE.delete(CILOGON_CACHE_KEY)
+
+
+def test_get_all_upstream_idps_cilogon_format(get_all_upstream_idps_data_patcher):
+    """
+    Check that `get_all_upstream_idps` parses the CILogon IdP list: entries without
+    `EntityID` are skipped, and the name falls back to OrganizationName.
+    """
+    res = get_all_upstream_idps("cilogon", CILOGON_IDP_LIST_URL, "cilogon-json")
+    assert res == [
+        {"idp": "urn:mace:incommon:uchicago.edu", "name": "University of Chicago"},
+        {"idp": "urn:mace:incommon:osu.edu", "name": "Ohio State University"},
+        {"idp": "http://google.com/accounts/o8/id", "name": "Google"},
+        {"idp": "https://idp.example.org/no-display-name", "name": "Example Org"},
+    ]
+
+
+def _get_login_provider_urls(client, provider_name):
+    r = client.get("/login")
+    assert r.status_code == 200, r.data
+    provider = next(
+        (p for p in r.json["providers"] if p["name"] == provider_name), None
+    )
+    assert provider, f'Login option "{provider_name}" not in /login response'
+    return provider["urls"]
+
+
+@pytest.mark.parametrize(
+    "target_provider, hide_idps, expected_names",
+    [
+        (
+            "CILogon Login all providers",
+            [],
+            [
+                "University of Chicago",
+                "Ohio State University",
+                "Google",
+                "Example Org",
+            ],
+        ),
+        (
+            "CILogon Login all providers",
+            ["urn:mace:incommon:osu.edu", "http://google.com/accounts/o8/id"],
+            ["University of Chicago", "Example Org"],
+        ),
+        (
+            "CILogon Login some providers",
+            ["http://google.com/accounts/o8/id"],
+            ["University of Chicago"],
+        ),
+        (
+            "CILogon Login some providers",
+            ["urn:mace:incommon:osu.edu"],  # not in this option's upstream_idps
+            ["University of Chicago", "Google"],
+        ),
+    ],
+)
+def test_cilogon_idp_discovery_logins(
+    app,
+    client,
+    monkeypatch,
+    cilogon_idp_discovery,
+    target_provider,
+    hide_idps,
+    expected_names,
+):
+    """
+    With CILogon IdP discovery configured, `/login` returns one URL per CILogon
+    upstream IdP, excluding the IdPs in HIDE_IDPS, and each URL matches the
+    `/login/cilogon` route with an `idp` query parameter.
+    """
+    monkeypatch.setitem(config, "HIDE_IDPS", hide_idps)
+
+    urls = _get_login_provider_urls(client, target_provider)
+
+    assert sorted(u["name"] for u in urls) == sorted(expected_names)
+    login_url = config["BASE_URL"].rstrip("/") + "/login/cilogon"
+    for url_info in urls:
+        assert url_info["url"].startswith(login_url + "?idp=")
+        assert not any(
+            urlencode({"idp": hidden}) in url_info["url"] for hidden in hide_idps
+        )
+    app_routes = [url_map_rule.rule for url_map_rule in app.url_map._rules]
+    assert "/login/cilogon" in app_routes
+
+
+@pytest.mark.parametrize(
+    "hide_idps",
+    [
+        [],
+        # HIDE_IDPS alone (e.g. set for InCommon) does not enable the CILogon IdP list
+        ["urn:mace:incommon:osu.edu"],
+    ],
+)
+def test_cilogon_login_without_upstream_idps(
+    client, monkeypatch, cilogon_idp_discovery, hide_idps
+):
+    """
+    Without `upstream_idps`, the CILogon option is a plain CILogon login, whether or
+    not HIDE_IDPS is set: a single URL without `idp`, and the CILogon IdP list is not
+    fetched.
+    """
+    monkeypatch.setitem(config, "HIDE_IDPS", hide_idps)
+    # keep only the plain CILogon option: `/login` processes all the options, and the
+    # other CILogon options set `upstream_idps`, which would fetch the IdP list
+    monkeypatch.setitem(
+        config,
+        "LOGIN_OPTIONS",
+        [
+            option
+            for option in config["LOGIN_OPTIONS"]
+            if option["idp"] != "cilogon" or option["name"] == "CILogon Login"
+        ],
+    )
+
+    urls = _get_login_provider_urls(client, "CILogon Login")
+
+    login_url = config["BASE_URL"].rstrip("/") + "/login/cilogon"
+    assert urls == [{"name": "CILogon Login", "url": login_url}]
+    assert not UPSTREAM_IDP_CACHE.has(CILOGON_CACHE_KEY)
+
+
+@pytest.mark.parametrize(
+    "configured_idp_discovery, expected_url, expected_format",
+    [
+        # omitted: both defaults
+        (None, CILOGON_IDP_LIST_URL, "cilogon-json"),
+        ({}, CILOGON_IDP_LIST_URL, "cilogon-json"),
+        # empty values: defaults
+        ({"url": "", "format": ""}, CILOGON_IDP_LIST_URL, "cilogon-json"),
+        # only `url` set: default `format`
+        (
+            {"url": "https://test.cilogon.org/idplist/"},
+            "https://test.cilogon.org/idplist/",
+            "cilogon-json",
+        ),
+        # both set
+        (
+            {"url": "https://test.cilogon.org/idplist/", "format": "cilogon-json"},
+            "https://test.cilogon.org/idplist/",
+            "cilogon-json",
+        ),
+    ],
+)
+def test_get_cilogon_idp_discovery(
+    monkeypatch, configured_idp_discovery, expected_url, expected_format
+):
+    """
+    `OPENID_CONNECT.cilogon.idp_discovery` keys override the CILogon defaults, and
+    omitted or empty keys fall back to the defaults.
+    """
+    if configured_idp_discovery is None:
+        monkeypatch.delitem(
+            config["OPENID_CONNECT"]["cilogon"], "idp_discovery", raising=False
+        )
+    else:
+        monkeypatch.setitem(
+            config["OPENID_CONNECT"]["cilogon"],
+            "idp_discovery",
+            configured_idp_discovery,
+        )
+
+    assert get_cilogon_idp_discovery() == {
+        "url": expected_url,
+        "format": expected_format,
+    }
+
+
+def test_cilogon_idp_discovery_from_config(client, monkeypatch, cilogon_idp_discovery):
+    """
+    The CILogon IdP list is fetched from `OPENID_CONNECT.cilogon.idp_discovery.url`
+    when it is configured, but configuring it does not turn the plain CILogon option
+    into a list of IdPs.
+    """
+    import fence.blueprints.login
+
+    test_idp_list_url = "https://test.cilogon.org/idplist/"
+    monkeypatch.setitem(config, "HIDE_IDPS", [])
+    monkeypatch.setitem(
+        config["OPENID_CONNECT"]["cilogon"],
+        "idp_discovery",
+        {"url": test_idp_list_url},
+    )
+
+    login_url = config["BASE_URL"].rstrip("/") + "/login/cilogon"
+    assert _get_login_provider_urls(client, "CILogon Login") == [
+        {"name": "CILogon Login", "url": login_url}
+    ]
+    assert sorted(
+        u["name"]
+        for u in _get_login_provider_urls(client, "CILogon Login all providers")
+    ) == sorted(
+        ["University of Chicago", "Ohio State University", "Google", "Example Org"]
+    )
+    fetched_urls = [
+        call.args[0] for call in fence.blueprints.login.fetch_url_data.call_args_list
+    ]
+    assert test_idp_list_url in fetched_urls
+    assert CILOGON_IDP_LIST_URL not in fetched_urls
+
+
+def test_cilogon_upstream_idp_in_hide_idps_is_excluded(
+    client, monkeypatch, cilogon_idp_discovery
+):
+    """
+    An IdP that is both in a login option's `upstream_idps` and in HIDE_IDPS is
+    excluded instead of raising an error, even if it is not in the discovered IdP
+    list.
+    """
+    not_discovered_idp = "https://idp.example.org/not-in-cilogon-list"
+    monkeypatch.setitem(
+        config,
+        "HIDE_IDPS",
+        ["http://google.com/accounts/o8/id", not_discovered_idp],
+    )
+    some_providers = next(
+        option
+        for option in config["LOGIN_OPTIONS"]
+        if option["name"] == "CILogon Login some providers"
+    )
+    monkeypatch.setitem(
+        some_providers,
+        "upstream_idps",
+        some_providers["upstream_idps"] + [not_discovered_idp],
+    )
+
+    urls = _get_login_provider_urls(client, "CILogon Login some providers")
+
+    assert [u["name"] for u in urls] == ["University of Chicago"]
+
+
+def test_cilogon_upstream_idp_not_in_idp_list_is_excluded(
+    client, monkeypatch, cilogon_idp_discovery
+):
+    """
+    A CILogon `upstream_idps` value that is not in the CILogon IdP list is excluded
+    instead of raising an error, and `/login` still lists the other login options.
+    """
+    unknown_idp = "https://idp.example.org/not-in-cilogon-list"
+    monkeypatch.setitem(config, "HIDE_IDPS", [])
+    some_providers = next(
+        option
+        for option in config["LOGIN_OPTIONS"]
+        if option["name"] == "CILogon Login some providers"
+    )
+    monkeypatch.setitem(
+        some_providers,
+        "upstream_idps",
+        some_providers["upstream_idps"] + [unknown_idp],
+    )
+
+    r = client.get("/login")
+    assert r.status_code == 200, r.data
+    provider_names = [p["name"] for p in r.json["providers"]]
+    assert "CILogon Login all providers" in provider_names
+
+    urls = _get_login_provider_urls(client, "CILogon Login some providers")
+    assert sorted(u["name"] for u in urls) == ["Google", "University of Chicago"]
+    assert not any(urlencode({"idp": unknown_idp}) in u["url"] for u in urls)

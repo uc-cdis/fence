@@ -21,6 +21,52 @@ from tests.dbgap_sync.conftest import (
 )
 from tests.conftest import get_subjects_to_passports
 from fence.models import User
+from fence.sync.sync_users import UserYAML
+
+
+def _fake_arborist_with_provider_semantics(direct, group_policies):
+    """
+    Return a MagicMock Arborist client that follows Arborist's rules for a client
+    using the `user-sync` authz provider:
+    - `get_user` lists direct, group and built-in group policies together.
+    - `revoke_user_policy` and `revoke_all_policies_for_user` only remove direct
+      grants made by `user-sync`. Revoking a policy granted through a group fails
+      with 400, and one granted by another provider fails with 401.
+
+    Args:
+        direct (dict): policy -> authz provider, for the user's direct grants.
+            Updated in place as the client grants and revokes.
+        group_policies (set): policies the user gets through groups
+    """
+    client = MagicMock()
+    client.get_user.side_effect = lambda username: {
+        "policies": [{"policy": p} for p in set(direct) | group_policies]
+    }
+
+    def revoke_user_policy(username, policy, raise_on_error=False):
+        if direct.get(policy) == "user-sync":
+            del direct[policy]
+            return True
+        code = 400 if policy not in direct else 401
+        if raise_on_error:
+            raise ArboristError(f"could not revoke policy `{policy}`", code)
+        return None
+
+    def revoke_all_policies_for_user(username):
+        for policy, provider in list(direct.items()):
+            if provider == "user-sync":
+                del direct[policy]
+        return True
+
+    def grant_bulk_user_policy(username, policies, expires=None):
+        for policy in policies:
+            direct[policy] = "user-sync"
+        return 204
+
+    client.revoke_user_policy.side_effect = revoke_user_policy
+    client.revoke_all_policies_for_user.side_effect = revoke_all_policies_for_user
+    client.grant_bulk_user_policy.side_effect = grant_bulk_user_policy
+    return client
 
 
 def equal_project_access(d1, d2):
@@ -1118,8 +1164,8 @@ def test_sync_grant_arborist_policies_check_add_and_revoke(
 
     # Check if correct policies were revoked
     expected_revoke_calls = [
-        call("TESTUSERB", "phs000180.c1-read"),
-        call("TESTUSERB", "phs000180.c1-read-storage"),
+        call("TESTUSERB", "phs000180.c1-read", raise_on_error=True),
+        call("TESTUSERB", "phs000180.c1-read-storage", raise_on_error=True),
     ]
 
     syncer.arborist_client.revoke_user_policy.assert_has_calls(
@@ -1350,6 +1396,176 @@ def test_sync_grant_arborist_policies_arborist_errors(
     syncer.arborist_client.revoke_all_policies_for_user.assert_called_once_with(
         "TESTUSERB"
     )
+
+
+@pytest.mark.parametrize("syncer", ["google"], indirect=True)
+@pytest.mark.parametrize("code", [400, 401])
+def test_sync_grant_arborist_policies_skips_unrevokable_policies(
+    syncer, db_session, code
+):
+    """
+    Test that a policy Arborist refuses to revoke because the user gets it through a group
+    (400) or another authz provider granted it (401) is skipped: the other stale policies
+    are still revoked, and the user's policies are not all revoked and granted again.
+    """
+    syncer.arborist_client = MagicMock()
+    syncer.arborist_client.get_user.return_value = {
+        "policies": [
+            {"policy": "kept"},
+            {"policy": "unrevokable"},
+            {"policy": "stale_a"},
+            {"policy": "stale_b"},
+        ]
+    }
+
+    def revoke_user_policy(username, policy, raise_on_error=False):
+        if policy == "unrevokable":
+            raise ArboristError("could not revoke policy", code)
+        return True
+
+    syncer.arborist_client.revoke_user_policy.side_effect = revoke_user_policy
+
+    syncer._grant_arborist_policies(
+        username="TESTUSERB", incoming_policies={"kept"}, user_yaml=None, expires=10
+    )
+
+    syncer.arborist_client.revoke_user_policy.assert_has_calls(
+        [
+            call("TESTUSERB", policy, raise_on_error=True)
+            for policy in ("unrevokable", "stale_a", "stale_b")
+        ],
+        any_order=True,
+    )
+    syncer.arborist_client.revoke_all_policies_for_user.assert_not_called()
+    syncer.arborist_client.grant_bulk_user_policy.assert_not_called()
+
+
+@pytest.mark.parametrize("syncer", ["google"], indirect=True)
+@pytest.mark.parametrize("failing_policy", ["stale_a", "stale_b", "stale_c"])
+@pytest.mark.parametrize(
+    "failure",
+    [ArboristError("Arborist error", 500), ArboristError("not found", 404), None],
+    ids=["raises-500", "raises-404", "returns-none"],
+)
+def test_sync_grant_arborist_policies_failed_revoke_revokes_all(
+    syncer, db_session, failing_policy, failure
+):
+    """
+    Test that if any single policy revoke fails for another reason than the policy being
+    assigned through a group or by another authz provider, all of the user's policies are
+    revoked and the incoming policies are granted again (fail secure), whatever the revoke
+    order.
+    """
+    syncer.arborist_client = MagicMock()
+    syncer.arborist_client.get_user.return_value = {
+        "policies": [
+            {"policy": "kept"},
+            {"policy": "stale_a"},
+            {"policy": "stale_b"},
+            {"policy": "stale_c"},
+        ]
+    }
+
+    def revoke_user_policy(username, policy, raise_on_error=False):
+        if policy != failing_policy:
+            return True
+        if failure is None:
+            return None
+        raise failure
+
+    syncer.arborist_client.revoke_user_policy.side_effect = revoke_user_policy
+
+    syncer._grant_arborist_policies(
+        username="TESTUSERB", incoming_policies={"kept"}, user_yaml=None, expires=10
+    )
+
+    syncer.arborist_client.revoke_all_policies_for_user.assert_called_once_with(
+        "TESTUSERB"
+    )
+    syncer.arborist_client.grant_bulk_user_policy.assert_called_once_with(
+        "TESTUSERB", {"kept"}, 10
+    )
+
+
+@pytest.mark.parametrize("syncer", ["google"], indirect=True)
+@pytest.mark.parametrize(
+    "revoke_all_result",
+    [None, ArboristError("Arborist error", 500)],
+    ids=["returns-none", "raises"],
+)
+def test_sync_grant_arborist_policies_failed_revoke_all_stops_sync(
+    syncer, db_session, revoke_all_result
+):
+    """
+    Test that if a single policy revoke fails and the fallback revoke-all also fails, an
+    exception is raised so the sync stops, and no policies are granted.
+    """
+    syncer.arborist_client = MagicMock()
+    syncer.arborist_client.get_user.return_value = {
+        "policies": [{"policy": "kept"}, {"policy": "stale"}]
+    }
+    syncer.arborist_client.revoke_user_policy.side_effect = ArboristError(
+        "Arborist error", 500
+    )
+    if isinstance(revoke_all_result, Exception):
+        syncer.arborist_client.revoke_all_policies_for_user.side_effect = (
+            revoke_all_result
+        )
+    else:
+        syncer.arborist_client.revoke_all_policies_for_user.return_value = (
+            revoke_all_result
+        )
+
+    with pytest.raises(Exception, match="Could not revoke all policies"):
+        syncer._grant_arborist_policies(
+            username="TESTUSERB", incoming_policies={"kept"}, user_yaml=None
+        )
+
+    syncer.arborist_client.grant_bulk_user_policy.assert_not_called()
+
+
+@pytest.mark.parametrize("syncer", ["google"], indirect=True)
+def test_update_authz_in_arborist_does_not_revoke_all_for_unrevokable_policies(
+    syncer, db_session
+):
+    """
+    Test that a full sync only revokes the user's stale policy when the user also has
+    policies that usersync cannot revoke (built-in group, other group, GA4GH visa).
+    It must not revoke all of the user's policies and grant them again.
+    """
+    direct = {
+        "programs.phs000178.c1-read": "user-sync",  # from user_projects
+        "workspace": "user-sync",  # from user.yaml `policies`
+        "programs.phs000999.c1-read": "user-sync",  # stale: should be revoked
+        "visa_policy_hash": "GA4GH",  # granted by the visa flow
+    }
+    group_policies = {
+        "open_data_reader",  # built-in `logged-in` group (user.yaml all_users_policies)
+        "group_policy",  # another Arborist group the user is in
+    }
+    syncer.arborist_client = _fake_arborist_with_provider_semantics(
+        direct, group_policies
+    )
+    syncer.arborist_client.get_users.return_value.json = {
+        "users": [{"name": "testuserb"}]
+    }
+    user_yaml = UserYAML(
+        policies={"testuserb": ["workspace"]},
+        authz={"all_users_policies": ["open_data_reader"]},
+        project_to_resource={"phs000178.c1": "/programs/phs000178.c1"},
+    )
+
+    assert syncer._update_authz_in_arborist(
+        db_session, {"testuserb": {"phs000178.c1": {"read"}}}, user_yaml=user_yaml
+    )
+
+    syncer.arborist_client.revoke_all_policies_for_user.assert_not_called()
+    syncer.arborist_client.grant_bulk_user_policy.assert_not_called()
+    assert direct == {
+        "programs.phs000178.c1-read": "user-sync",
+        "workspace": "user-sync",
+        "visa_policy_hash": "GA4GH",
+    }
 
 
 @pytest.mark.parametrize("syncer", ["google", "cleversafe"], indirect=True)
