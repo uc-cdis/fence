@@ -305,8 +305,19 @@ OPENID_CONNECT:
     # sure to include the FULL url for this deployment, including the https:// scheme
     # and server FQDN.
     redirect_url: '{{BASE_URL}}/login/cilogon/login/'
-    scope: 'openid email profile'
+    # 'org.cilogon.userinfo' makes CILogon return the 'idp' claim, which Fence records in audit logs
+    # The CILogon client registration must allow this scope; if it does not, remove it from Fence config,
+    # but the upstream IdP will not be recorded in this case.
+    scope: 'openid email profile org.cilogon.userinfo'
     user_id_field: ''  # optional (default "sub"); claims field to get the user_id from
+    # If the CILogon option in LOGIN_OPTIONS sets `upstream_idps` ('*' for all), the IdP
+    # list is fetched from `idp_discovery.url` and `/login` returns one URL per upstream
+    # IdP (filtered by HIDE_IDPS).
+    # Otherwise, all CILogon supported IdPs are available
+    # Optional: Omitted or empty keys default to the values below.
+    # idp_discovery:
+    #   url: 'https://cilogon.org/idplist/'
+    #   format: 'cilogon-json'
     # if mock is true, will fake a successful login response for login
     # WARNING: DO NOT ENABLE IN PRODUCTION (for testing purposes only)
     mock: false
@@ -430,6 +441,9 @@ LOGIN_OPTIONS: [] # !!! remove the empty list to enable login options!
   #   upstream_idps: [orcid]
   # - name: 'CILogon Login'
   #   idp: cilogon
+  #   # optional: '*' or a list of CILogon EntityIDs (https://cilogon.org/idplist/).
+  #   # Filtered by HIDE_IDPS. If not set, plain CILogon login (HIDE_IDPS is not used)
+  #   upstream_idps: '*'
   # - name: 'InCommon Login'
   #   idp: fence
   #   upstream_idps: [shibboleth]
@@ -656,7 +670,11 @@ SHIBBOLETH_HEADER: 'persistent_id'
 SSO_URL: 'https://auth.nih.gov/affwebservices/public/saml2sso?SPID={{BASE_URL}}/shibboleth&RelayState='
 ITRUST_GLOBAL_LOGOUT: 'https://auth.nih.gov/siteminderagent/smlogout.asp?mode=nih&AppReturnUrl='
 
-# Setting the HIDE_IDPS list will hide items from the InCommons drop down list
+# Setting the HIDE_IDPS list will hide items from the InCommons drop down list, and
+# from the CILogon drop down list (only shown when the CILogon option sets
+# `upstream_idps`). It only hides IdPs from these lists; it does not block logins
+# through them.
+# Values are IdP entityIDs (for CILogon, the "EntityID" from https://cilogon.org/idplist/).
 # eg, HIDE_IDPS = ["https://idp.uca.fr/idp/shibboleth", "urn:mace:incommon:osu.edu"]
 HIDE_IDPS: []
 

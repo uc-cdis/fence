@@ -41,7 +41,7 @@ EXISTING_RECORD = {
 
 
 class MockResponse(object):
-    """Mock response for the requests and httpx libraries."""
+    """Mock response for the requests and httpx2 libraries."""
 
     def __init__(self, data, status_code=200):
         self.data = data
@@ -66,7 +66,7 @@ def _arborist_allowing(allowed_resources):
         allowed_resources (set): resource paths to return ``auth: True`` for
 
     Returns:
-        callable: a replacement for httpx.Client.request
+        callable: a replacement for httpx2.Client.request
     """
 
     def handle_request(*args, **kwargs):
@@ -96,7 +96,7 @@ def _post_upload_for_existing_guid(
         "fence.blueprints.data.indexd.requests", new_callable=mock.Mock
     )
     arborist_requests_mocker = mock.patch(
-        "gen3authz.client.arborist.client.httpx.Client.request", new_callable=mock.Mock
+        "gen3authz.client.arborist.client.httpx2.Client.request", new_callable=mock.Mock
     )
     multipart_init_mocker = mock.patch(
         "fence.blueprints.data.indexd.BlankIndex.init_multipart_upload",
