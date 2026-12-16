@@ -52,7 +52,7 @@ MAX_TASK_TOKEN_TTL: {}
 
 Task token access is controlled entirely through Arborist resource paths under `/services/fence/task-token/`, granted via `user.yaml`.
 
-### Basic access (the common case)
+### Blanket access
 
 To request a task token of type `FOO`, a user must have `create` access on the `fence` service for the resource:
 
@@ -62,9 +62,9 @@ To request a task token of type `FOO`, a user must have `create` access on the `
 
 A user with this access may request a `FOO` task token of **any** lifetime, up to and including the operator-configured `MAX_TASK_TOKEN_TTL`. If the user omits `expires_in` from their request, they're granted a token with the default lifetime (`DEFAULT_TASK_TOKEN_TTL`) — this is the expected default behavior, and we recommend operators grant unscoped access (rather than time-scoped access, below) unless there's a specific need to restrict a user to a shorter-lived token.
 
-### Time-scoped access (for explicit lifetime restrictions)
+### Time-scoped access (the common case)
 
-Access can optionally be scoped to a fixed token lifetime by appending a duration (in seconds) to the resource path:
+Access can be scoped to a fixed token lifetime by appending a duration (in seconds) to the resource path:
 
 ```
 /services/fence/task-token/FOO/100
@@ -74,11 +74,11 @@ A user with `create` access on this resource can request a `FOO` task token with
 
 A user can have access to several exact values (e.g. `/services/fence/task-token/FOO/100` and `/services/fence/task-token/FOO/200`), and may then request any of them.
 
-Note: A user can only omit the `expires_in` query parameter (and get the default lifetime) if they have access to the default lifetime, i.e. `/services/fence/task-token/FOO/<DEFAULT_TASK_TOKEN_TTL>` (or blanket access). A user who only has access to `/services/fence/task-token/FOO/100` must include `expires_in=100`. The value can be shorter or longer than the default lifetime, up to `MAX_TASK_TOKEN_TTL`.
+> [!NOTE]
+A user can only omit the `expires_in` query parameter (and get the default lifetime) if they have access to the default lifetime, i.e. `/services/fence/task-token/FOO/<DEFAULT_TASK_TOKEN_TTL>` (or blanket access). A user who only has access to `/services/fence/task-token/FOO/100` must include `expires_in=100`. The value can be shorter or longer than the default lifetime, up to `MAX_TASK_TOKEN_TTL`.
 
-This is intended for the case where a specific user, or token type, needs to be restricted to specific token lifetimes. The exact value a user is restricted to should be communicated to them out-of-band (e.g. documentation, direct communication), since Fence does not expose a user's permitted value in its API responses.
-
-> If an Arborist policy in `user.yaml` grants a user an exact value greater than `MAX_TASK_TOKEN_TTL`, that user will never be able to receive a task token via that policy — the request fails outright rather than being capped or floored. `MAX_TASK_TOKEN_TTL` in the Fence config is the authoritative ceiling, and a `user.yaml` entry should never be relied upon as the sole enforcement of the maximum.
+> [!NOTE]
+If an Arborist policy in `user.yaml` grants a user an exact value greater than `MAX_TASK_TOKEN_TTL`, that user will never be able to receive a task token via that policy — the request fails outright rather than being capped or floored. `MAX_TASK_TOKEN_TTL` in the Fence config is the authoritative ceiling, and a `user.yaml` entry should never be relied upon as the sole enforcement of the maximum.
 
 ### Example
 

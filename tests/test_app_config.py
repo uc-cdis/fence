@@ -165,6 +165,26 @@ def test_app_config_parent_child_study_mapping(monkeypatch):
         FenceConfig._validate_parent_child_studies(invalid_dbgap_configs)
 
 
+@pytest.mark.parametrize(
+    ("default_ttls", "task_token_type", "expected_default_ttl"),
+    [
+        # default TTL configured for this task token type
+        ({"FOO": 100}, "FOO", 100),
+        # default TTL not configured for this task token type
+        ({"FOO": 100}, "BAR", MAX_ACCESS_TOKEN_TTL),
+        # default TTL not configured at all
+        ({}, "FOO", MAX_ACCESS_TOKEN_TTL),
+        (None, "FOO", MAX_ACCESS_TOKEN_TTL),
+    ],
+)
+def test_get_task_token_default_ttl(
+    load_config, default_ttls, task_token_type, expected_default_ttl
+):
+    """The default task token TTL falls back to MAX_ACCESS_TOKEN_TTL."""
+    cfg = load_config(DEFAULT_TASK_TOKEN_TTL=default_ttls)
+    assert cfg.get_task_token_default_ttl(task_token_type) == expected_default_ttl
+
+
 def test_valid_task_token_ttls(load_config):
     """A max task token TTL that is not lower than the default task token TTL is accepted."""
     default_ttls = {"FOO": 100, "BAR": 100}

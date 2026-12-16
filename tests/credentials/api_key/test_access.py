@@ -87,7 +87,7 @@ def test_get_access_token_with_expires_in(client, encoded_creds_jwt, expires_in)
         # if the expiration is larger than the configured max, the request is rejected
         assert response.status_code == 400, response.text
         assert (
-            f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed '({config['MAX_ACCESS_TOKEN_TTL']}s)'".replace(
+            f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed ('{config['MAX_ACCESS_TOKEN_TTL']}s')".replace(
                 "'", "&#39;"
             )
             in response.text
@@ -202,7 +202,7 @@ def test_task_token_type_not_in_max_ttl_mapping_exp_too_long(client, encoded_cre
     )
     assert response.status_code == 400, response.text
     assert (
-        f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed '({config['MAX_ACCESS_TOKEN_TTL']}s)'".replace(
+        f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed ('{config['MAX_ACCESS_TOKEN_TTL']}s')".replace(
             "'", "&#39;"
         )
         in response.text
@@ -521,7 +521,7 @@ def test_task_token_ttl_access(
         ), response.text
     if expected_status == 400:
         assert (
-            f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed '({MAX_TASK_TOKEN_TTL}s)'".replace(
+            f"Requested 'expires_in' value '{expires_in}s' is greater than the max allowed ('{MAX_TASK_TOKEN_TTL}s')".replace(
                 "'", "&#39;"
             )
             in response.text

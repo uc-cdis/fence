@@ -230,7 +230,12 @@ class FenceConfig(Config):
 
         self._validate_parent_child_studies(self._configs["dbGaP"])
 
-    def get_task_token_default_ttl(self, task_token_type):
+    def get_task_token_default_ttl(self, task_token_type: str) -> int:
+        """
+        Get the default lifetime (in seconds) of a task token type.
+        The default is set in `DEFAULT_TASK_TOKEN_TTL` and falls back to
+        `MAX_ACCESS_TOKEN_TTL`.
+        """
         default_ttls = self._configs.get("DEFAULT_TASK_TOKEN_TTL") or {}
         fallback_default_ttl = self._configs.get("MAX_ACCESS_TOKEN_TTL", 3600)
         return default_ttls.get(task_token_type, fallback_default_ttl)
