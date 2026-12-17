@@ -1287,7 +1287,8 @@ paths:
             Optional integer specifying the access token lifetime (in seconds). Cannot
             be greater than the configured MAX_ACCESS_TOKEN_TTL, unless you are
             requesting a task token, in which case this cannot be greater than the configured
-            MAX_TASK_TOKEN_TTL. If omitted, defaults to MAX_ACCESS_TOKEN_TTL.
+            MAX_TASK_TOKEN_TTL. If omitted, defaults to MAX_ACCESS_TOKEN_TTL (or to
+            DEFAULT_TASK_TOKEN_TTL when requesting a task token).
           schema:
             type: integer
         - name: task_token
@@ -1389,7 +1390,8 @@ paths:
             Optional integer specifying the access token lifetime (in seconds). Cannot
             be greater than the configured MAX_ACCESS_TOKEN_TTL, unless you are
             requesting a task token, in which case this cannot be greater than the configured
-            MAX_TASK_TOKEN_TTL. If omitted, defaults to MAX_ACCESS_TOKEN_TTL.
+            MAX_TASK_TOKEN_TTL. If omitted, defaults to MAX_ACCESS_TOKEN_TTL (or to
+            DEFAULT_TASK_TOKEN_TTL when requesting a task token).
           schema:
             type: integer
         - name: task_token

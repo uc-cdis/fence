@@ -11,7 +11,7 @@ Tables contain various artifacts in fence that have temporary lifetimes and thei
 | Refresh Token                | 30 days             | FALSE       | N/A                                                           | `REFRESH_TOKEN_EXPIRES_IN` is both the default and the max                                           |
 | API Key                      | 30 days             | FALSE       | N/A                                                           | `MAX_API_KEY_TTL`. Can optionally provide a shorter expiration                                       |
 | Access Token from an API Key | 1 hour              | TRUE        | 1 hour per token, and never past the API key's own expiration | `MAX_ACCESS_TOKEN_TTL` is both the default and the max at `/credentials/api/access_token`. A request that would outlive the API key is rejected rather than shortened |
-| Task Token                   | Per task token type | TRUE        | Per task token type                                           | `MAX_TASK_TOKEN_TTL` per type, falling back to `MAX_ACCESS_TOKEN_TTL`. No task token types are allowed by default |
+| Task Token                   | Per task token type | TRUE        | Per task token type                                           | `DEFAULT_TASK_TOKEN_TTL` (default) and `MAX_TASK_TOKEN_TTL` (max) per type; the default falls back to `MAX_ACCESS_TOKEN_TTL` and the max falls back to the default. No task token types are allowed by default |
 | Signed URL (AWS or Google)   | Up to 1 hour        | FALSE       | N/A                                                           | `MAX_PRESIGNED_URL_TTL`. Can optionally provide an expiration less than 1 hour                       |
 
 ### Google Account Linking and Service Accounts
