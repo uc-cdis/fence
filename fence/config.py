@@ -205,6 +205,26 @@ class FenceConfig(Config):
                 "Visa parsing on login is enabled but `ENABLE_VISA_UPDATE_CRON` is disabled!"
             )
 
+        if not isinstance(self._configs["RAS_PREFER_ERA_IDENTITY"], bool):
+            raise TypeError(
+                "Expected 'RAS_PREFER_ERA_IDENTITY' configuration to be a boolean."
+            )
+        if (
+            self._configs["RAS_PREFER_ERA_IDENTITY"]
+            and not self._configs["GLOBAL_PARSE_VISAS_ON_LOGIN"]
+        ):
+            logger.warning(
+                "RAS_PREFER_ERA_IDENTITY is enabled, but GLOBAL_PARSE_VISAS_ON_LOGIN is "
+                "disabled. RAS-authenticated users will be resolved as their eRA identity "
+                "when possible, but download permissions will be delayed until the next "
+                "update-visas cronjob execution."
+            )
+            if not self._configs["ENABLE_VISA_UPDATE_CRON"]:
+                logger.warning(
+                    "However, ENABLE_VISA_UPDATE_CRON is also disabled, so eRA users will "
+                    "never receive download permissions."
+                )
+
         for idp_id, idp in self._configs.get("OPENID_CONNECT", {}).items():
             if not isinstance(idp, dict):
                 raise TypeError(
@@ -227,6 +247,18 @@ class FenceConfig(Config):
                     error = f"Error: is_authz_groups_sync_enabled is enabled for idp '{idp_id}' but ARBORIST url is not configured"
                     logger.error(error)
                     raise Exception(error)
+
+            if (
+                idp_id == "ras"
+                and self._configs["RAS_PREFER_ERA_IDENTITY"]
+                and "federated_identities_ial2" not in idp.get("scope").split(" ")
+            ):
+                logger.warning(
+                    "eRA identity favoritism is enabled, but the current `OPENID_CONNECT` "
+                    "configuration for RAS does not request any eRA identity information. To "
+                    "fully enable eRA identity favoritism, append `federated_identities_ial2` "
+                    "to `OPENID_CONNECT.ras.scope`."
+                )
 
         self._validate_parent_child_studies(self._configs["dbGaP"])
 

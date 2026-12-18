@@ -1196,6 +1196,11 @@ GLOBAL_PARSE_VISAS_ON_LOGIN: false
 # `parse_visas` CANNOT be used
 ENABLE_VISA_UPDATE_CRON: false
 
+# When true, enable eRA identity favoritism, provided that other configuration
+# requirements are met.
+# For more information, see: docs/additional_documentation/era_identity_favoritism.md.
+RAS_PREFER_ERA_IDENTITY: false
+
 # Settings for usersync with visas
 USERSYNC:
   visa_types:
