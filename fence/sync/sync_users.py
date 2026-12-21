@@ -12,6 +12,7 @@ import datetime
 import uuid
 import collections
 import hashlib
+import time
 
 from contextlib import contextmanager
 from collections import defaultdict
@@ -1957,6 +1958,7 @@ class UserSyncer(object):
         user_yaml,
         expires=None,
         remove_users_with_no_policies=True,
+        fence_user=None,
     ):
         """
         Find the difference between the existing policies for a user and the incoming policies,
@@ -1969,6 +1971,8 @@ class UserSyncer(object):
             expires (int): time at which authz info in Arborist should expire
             remove_users_with_no_policies (bool): whether to delete users with no access from
                 the Arborist database
+            fence_user (User): the user's Fence DB record, if any. Users with unexpired GA4GH
+                visas are not deleted from Arborist.
         """
         user_existing_policies = set()
         to_add = set()
@@ -2032,14 +2036,25 @@ class UserSyncer(object):
                 and not incoming_policies
                 and not user_existing_policies
             ):
-                # user without any access (other than anonymous and logged-in groups).
-                # cleanup: remove from the arborist DB so we do not check their access again every
-                # time this code runs.
-                self.logger.info(
-                    f"Deleting user {username} from Arborist (since they have no policies)."
+                # This is a user without any access in Arborist
+                # (other than anonymous and logged-in groups),
+                # but they may still have active visas in Fence.
+                has_active_visas = fence_user and any(
+                    visa.expires > time.time() for visa in fence_user.ga4gh_visas_v1
                 )
-                self.arborist_client.delete_user(username)
-                return
+                if has_active_visas:
+                    self.logger.info(
+                        f"Not deleting user {username} from Arborist (since they have "
+                        "unexpired GA4GH visas)."
+                    )
+                else:
+                    # cleanup: remove from the arborist DB so we do not check their access again
+                    # every time this code runs.
+                    self.logger.info(
+                        f"Deleting user {username} from Arborist (since they have no policies)."
+                    )
+                    self.arborist_client.delete_user(username)
+                    return
             success = False
             try:
                 # Note: If a user only has group policies, we call `revoke_all_policies_for_user`
@@ -2256,7 +2271,8 @@ class UserSyncer(object):
                 incoming_policies,
                 user_yaml,
                 expires=expires,
-                remove_users_with_no_policies=True,
+                remove_users_with_no_policies=not single_user_sync,
+                fence_user=user,
             )
 
         if user_yaml:

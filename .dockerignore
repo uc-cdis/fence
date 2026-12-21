@@ -48,4 +48,5 @@ docker-compose*.yml
 !README.md
 
 # Note: `.git` is deliberately NOT ignored - the builder stage runs
-# `git rev-parse HEAD` and `git describe` to generate version_data.py.
+# `git rev-parse HEAD` and `git describe` to generate version_data.py,
+# then deletes `.git` so it never reaches the final image.

@@ -57,11 +57,11 @@ def test_recode_id_token(app, kid, rsa_private_key):
         nonce=nonce,
     )
 
-    assert original_unsigned_token.iss == new_unsigned_token.iss
-    assert original_unsigned_token.sub == new_unsigned_token.sub
-    assert original_unsigned_token.aud == new_unsigned_token.aud
-    assert original_unsigned_token.azp == new_unsigned_token.azp
-    assert original_unsigned_token.nonce == new_unsigned_token.nonce
+    assert original_unsigned_token["iss"] == new_unsigned_token["iss"]
+    assert original_unsigned_token["sub"] == new_unsigned_token["sub"]
+    assert original_unsigned_token["aud"] == new_unsigned_token["aud"]
+    assert original_unsigned_token["azp"] == new_unsigned_token["azp"]
+    assert original_unsigned_token["nonce"] == new_unsigned_token["nonce"]
 
 
 def test_valid_id_token(app):
